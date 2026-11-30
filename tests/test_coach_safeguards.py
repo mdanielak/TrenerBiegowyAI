@@ -735,9 +735,9 @@ def test_level_rule_distinguishes_5k_specialist_and_slow_high_duration_runner():
 def test_quality_session_is_clipped_to_day_window_and_intervals_sync_repetitions():
     runner = _regular()
     context = _context(runner)
-    context["week_days"][1]["max_minutes"] = 40  # wtorek ma tylko 40 min
-    context["week_days"][3]["max_minutes"] = 25  # czwartek tylko 25 min (za mało na interwały)
-    # 5 × 3 min + 4 × 2 min + 20 min = 43 min -> w 40 min mieszczą się 4 powtórzenia (38 min)
+    context["week_days"][1]["max_minutes"] = 30
+    context["week_days"][3]["max_minutes"] = 16  # za mało na dwa powtórzenia z przerwą
+    # 5 × 3 min + 4 × 2 min + 10 min = 33 min. Cztery powtórzenia zajmują 28 min.
     response = {"workouts": [
         {"date": "2026-11-17", "kind": "intervals", "name": "Odcinki 5 × 3 min", "duration_min": 50,
          "hr_zone": 4, "pace_target": "4:40-4:50", "repetitions": 5, "work_seconds": 180, "rest_seconds": 120},
@@ -746,8 +746,8 @@ def test_quality_session_is_clipped_to_day_window_and_intervals_sync_repetitions
     ]}
     workouts = plan_service.normalize_plan(response, context=context)["workouts"]
     tuesday, thursday = workouts[1], workouts[3]
-    assert tuesday["type"] == "intervals" and tuesday["duration_min"] == 40 and tuesday["repetitions"] == 4
-    assert thursday["type"] == "easy" and thursday["duration_min"] == 25 and "repetitions" not in thursday
+    assert tuesday["type"] == "intervals" and tuesday["duration_min"] == 28 and tuesday["repetitions"] == 4
+    assert thursday["type"] == "easy" and thursday["duration_min"] == 16 and "repetitions" not in thursday
 
 
 def test_emergency_alternative_never_truncates_main_part_and_marathon_allows_60_min_tempo():
@@ -763,4 +763,4 @@ def test_emergency_alternative_never_truncates_main_part_and_marathon_allows_60_
                         "Przy zmęczeniu skróć do 15 min w tempie progowym."},
     ]}
     wednesday = plan_service.normalize_plan(response, context=_context(adv))["workouts"][2]
-    assert wednesday["type"] == "tempo" and wednesday["duration_min"] == 75
+    assert wednesday["type"] == "tempo" and wednesday["duration_min"] == 65

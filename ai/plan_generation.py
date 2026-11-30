@@ -8,13 +8,12 @@ from __future__ import annotations
 
 import logging
 
-from pathlib import Path
 from typing import Annotated
 
 from pydantic import BaseModel, BeforeValidator, Field
 
 from ai.context import journal_lines
-from services.strategy import STRATEGY_PATH
+from services.strategy import load_strategy_document
 
 logger = logging.getLogger(__name__)
 # Plan z opisami siedmiu dni potrafi przekroczyć domyślny limit odpowiedzi; ucięty JSON jest nieczytelny.
@@ -60,12 +59,6 @@ class WeekPlanResponse(BaseModel):
 _WEEKDAY_NAMES = ("poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela")
 
 
-def _read_text(path) -> str:
-    """Wczytaj plik promptu; brak pliku to brak sekcji, nie błąd."""
-    try:
-        return Path(path).read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
-        return ""
 
 
 def _value(value) -> str:
@@ -111,10 +104,11 @@ def _zone_text(floors) -> str:
 _PLAN_RULES = """ZASADY UKŁADANIA TYGODNIA
 1. Plan obejmuje dokładnie 7 dat, od poniedziałku do niedzieli, po jednym wpisie na dzień.
    Dzień odpoczynku to wpis z kind="rest" — nie pomijaj dnia.
-2. `duration_min` to CAŁKOWITY czas sesji w minutach, łącznie z rozgrzewką i schładką. Dla kind="tempo"
-   i "threshold" zegarek dostaje: 10 min rozgrzewki, część główną = `duration_min` − 20 i 10 min schłodzenia —
-   opisz część główną tak samo (np. 50 min = 10 + 30 + 10).
-   Dla kind="tempo", "threshold" i "intervals" rozgrzewka i schładka są własnością tego czasu.
+2. `duration_min` to CAŁKOWITY czas sesji. Bieg zaczyna 5 min rozgrzewki w tempie 6:45–7:45 min/km
+   i kończy 5 min schłodzenia w tempie 6:15–7:45 min/km. W bardzo krótkim treningu oba kroki mogą być krótsze.
+   Dla kind="tempo" i "threshold" część główna to `duration_min` − 10 (np. 40 min = 5 + 30 + 5).
+   W interwałach licz przerwy tylko pomiędzy odcinkami. W marszobiegu rozgrzewka i schłodzenie to marsz
+   do 5 min bez docelowego tempa.
 3. `hr_zone` to numer strefy 1-5 i jest wymagany dla kind="easy", "recovery" i "long".
 4. Akcent (kind="tempo", "threshold", "intervals") ma cel części głównej: `pace_target` albo `hr_zone`.
    `pace_target` podajesz tylko z podstawą w danych (wynik z zawodów, tempo niedawnych akcentów w OSTATNICH
@@ -127,9 +121,9 @@ _PLAN_RULES = """ZASADY UKŁADANIA TYGODNIA
    z `repetitions`, `rest_seconds` oraz `work_seconds` (dla czasu) lub `work_meters` (dla dystansu, np. 400 lub 1000);
    kind="tempo" i "threshold" to jeden ciągły odcinek.
 5. `repetitions`, `rest_seconds` oraz `work_seconds` albo `work_meters` są wymagane dla kind="intervals".
-6. Bieg łatwy, regeneracyjny i długi prowadzi się według strefy tętna.
-   Każdy taki bieg zaczyna się 5-6 minutami spokojnej rozgrzewki bez alarmu HR, wliczonymi w `duration_min`:
-   w opisie części mają się sumować do całości (np. 85 min = 6 min rozgrzewki + 79 min w strefie 2).
+6. Część główną biegu łatwego, regeneracyjnego i długiego prowadzi się według strefy tętna.
+   Rozgrzewka i schłodzenie mają cel tempa z punktu 2. W opisie części sumują się do całości
+   (np. 85 min = 5 min rozgrzewki + 75 min w strefie 2 + 5 min schłodzenia).
 7. __QUALITY_RULE__
 8. Nie stosuj wartości domyślnych w miejscu nieznanych danych. Brak wartości oznacz `null`.
 9. Odpowiedź zwróć wyłącznie jako JSON zgodny ze schematem, bez Markdown i bez bloku kodu.
@@ -209,7 +203,7 @@ def _plan_rules(quality_limit: int) -> str:
     return _PLAN_RULES.replace("__QUALITY_RULE__", _quality_rule(quality_limit))
 
 
-def build_system_prompt(*, runner=None, strategy_path=STRATEGY_PATH, quality_limit=None) -> str:
+def build_system_prompt(*, runner=None, strategy_path=None, quality_limit=None, strategy_text=None) -> str:
     """Zbuduj prompt systemowy: trener z modułami profilu, strategia (jeśli jest) i reguły tygodnia."""
     from ai.prompts import coach_prompt
     from services.runner_profile import quality_sessions_limit
@@ -217,7 +211,7 @@ def build_system_prompt(*, runner=None, strategy_path=STRATEGY_PATH, quality_lim
     limit = quality_sessions_limit(runner, quality_limit)
     sections = [coach_prompt(runner, mode="plan")]
 
-    strategy = _read_text(strategy_path).strip()
+    strategy = (load_strategy_document(strategy_path).text if strategy_text is None else strategy_text).strip()
     if strategy:
         sections.append(strategy)
     else:
@@ -320,10 +314,14 @@ def build_plan_message(context: dict) -> str:
     lines.append(f"- obecny rekord: {_value(goal.get('current_record'))}")
     lines.append("")
 
-    if context.get("runner"):
+    from services.week_decision import run_duration_limits
+
+    runner = context.get("runner")
+    duration_limits = run_duration_limits(runner, context.get("recent_activities"))
+    if runner:
         from services.runner_profile import profile_lines
         lines.append("PROFIL BIEGACZA (policzony z danych z zegarka i odpowiedzi biegacza)")
-        lines.extend(profile_lines(context["runner"]))
+        lines.extend(profile_lines(runner, duration_limits=duration_limits))
         lines.append("")
 
     lines.append("DOSTĘPNOŚĆ W TYGODNIU")
@@ -331,6 +329,8 @@ def build_plan_message(context: dict) -> str:
     lines.append("")
 
     lines.append("LIMITY TYGODNIA")
+    if not runner and duration_limits:
+        lines.append(f"- LIMITY APLIKACJI: {duration_limits.describe()}")
     frequency = (context.get("runner") or {}).get("frequency")
     if frequency:
         lines.append(f"- liczba treningów w tygodniu (wybór biegacza): najwyżej {frequency}; pozostałe dni to odpoczynek")
@@ -344,10 +344,8 @@ def build_plan_message(context: dict) -> str:
     lines.append("OSTATNIE BIEGI")
     recent_rows = _recent_rows(context.get("recent_activities"))
     lines.extend(recent_rows or ["- brak"])
-    from services.plan import longest_recent_run
-    longest = (context.get("runner") or {}).get("longest_min") or longest_recent_run(context.get("recent_activities"))
-    if longest:
-        lines.append(f"- najdłuższy z nich: {longest} min")
+    if duration_limits:
+        lines.append(f"- najdłuższy z nich: {duration_limits.longest} min")
     lines.append("")
 
     lines.append("OBCIĄŻENIE")
@@ -418,6 +416,7 @@ def generate_week_plan(provider, context: dict) -> WeekPlanResponse:
     system, message = build_system_prompt(
         runner=(context or {}).get("runner"),
         quality_limit=(context or {}).get("max_quality_sessions"),
+        strategy_text=(context or {}).get("strategy_text"),
     ), build_plan_message(context)
     for seed in (7, 8):
         # Druga próba z dwa razy większym limitem: ucięcie bierze się zwykle z długiego myślenia modelu,

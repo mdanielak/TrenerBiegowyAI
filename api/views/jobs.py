@@ -42,13 +42,13 @@ def _sync_banner(store: JobStore, now: datetime) -> dict[str, str | bool | None]
     recent = completed_at is not None and current - completed_at <= timedelta(minutes=10)
     if job.status == "failed" and recent:
         return {"message": "Ostatnia synchronizacja się nie udała.",
-                "details_url": f"/jobs/{job.id}", "refresh": False, "disabled": False}
+                "details_url": f"/jobs/{job.id}", "refresh": False, "disabled": False, "tone": "bad"}
     if job.status == "unknown" and recent:
         return {"message": "Nie wiemy, czy ostatnia synchronizacja się dokończyła. Sprawdź dane, zanim spróbujesz ponownie.",
-                "details_url": f"/jobs/{job.id}", "refresh": False, "disabled": False}
+                "details_url": f"/jobs/{job.id}", "refresh": False, "disabled": False, "tone": "warn"}
     if job.status == "succeeded" and completed_at is not None and current < completed_at + SYNC_COOLDOWN:
         return {"message": "Dane zsynchronizowano niedawno. Odczekaj chwilę przed kolejną próbą.",
-                "details_url": None, "refresh": False, "disabled": False}
+                "details_url": None, "refresh": False, "disabled": False, "tone": "ok"}
     return {"message": None, "details_url": None, "refresh": False, "disabled": False}
 
 
@@ -81,8 +81,8 @@ def _plan_banner(store: JobStore, now: datetime, operation: str, messages: dict)
     recent = completed_at is not None and current - completed_at <= timedelta(minutes=10)
     if job.status == "failed" and recent:
         return {"message": messages.get("failed"), "details_url": f"/jobs/{job.id}",
-                "refresh": False, "disabled": False}
+                "refresh": False, "disabled": False, "tone": "bad"}
     if job.status == "succeeded" and recent:
         return {"message": messages.get("succeeded"), "details_url": None,
-                "refresh": False, "disabled": False, "done": True}
+                "refresh": False, "disabled": False, "done": True, "tone": "ok"}
     return {"message": None, "details_url": None, "refresh": False, "disabled": False}

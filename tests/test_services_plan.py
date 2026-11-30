@@ -188,7 +188,8 @@ def test_easy_run_maps_to_hr_zone_workout():
     assert kind == "hr_zone_run"
     assert kwargs == {
         "minutes": 40, "zone_number": 2, "date": "2026-10-26",
-        "warmup_min": 6,  # rozgrzewka bez celu tempa: każdy we własnym tempie
+        "warmup_min": 5, "cooldown_min": 5,
+        "phase_paces": {"warmup": ("6:45", "7:45"), "cooldown": ("6:15", "7:45")},
     }
 
 
@@ -198,7 +199,20 @@ def test_tempo_maps_to_tempo_workout_without_warmup_in_minutes():
     })
 
     assert kind == "tempo"
-    assert kwargs == {"minutes": 30, "pace_from": "5:00", "pace_to": "5:10", "date": "2026-10-27"}
+    assert (kwargs["minutes"], kwargs["pace_from"], kwargs["pace_to"], kwargs["date"]) == (
+        40, "5:00", "5:10", "2026-10-27",
+    )
+
+
+def test_shorter_warmup_and_cooldown_do_not_lengthen_the_main_part_of_a_stored_tempo_run():
+    kind, kwargs = plan_service.plan_workout_to_garmin({
+        "type": "tempo", "duration_min": 35, "hr_zone": "Z4",
+        "pace_target": "5:15–5:25 /km",
+        "description": "10 min rozgrzewki, 15 min w tempie progowym, 10 min schłodzenia.",
+    })
+    assert kind == "tempo"
+    assert (kwargs["warmup_min"], kwargs["minutes"], kwargs["cooldown_min"]) == (5, 15, 5)
+    assert (kwargs["pace_from"], kwargs["pace_to"]) == ("5:15", "5:25")
 
 
 def test_intervals_map_to_intervals_workout():
@@ -208,10 +222,8 @@ def test_intervals_map_to_intervals_workout():
     })
 
     assert kind == "intervals"
-    assert kwargs == {
-        "repeats": 5, "work_seconds": 180, "rest_seconds": 90,
-        "pace_from": "4:40", "pace_to": "4:40", "date": "2026-10-29",
-    }
+    assert (kwargs["repeats"], kwargs["work_seconds"], kwargs["rest_seconds"]) == (5, 180, 90)
+    assert (kwargs["pace_from"], kwargs["pace_to"], kwargs["date"]) == ("4:40", "4:40", "2026-10-29")
 
 
 def test_rest_day_has_no_garmin_workout():
@@ -401,7 +413,7 @@ def test_a_continuous_session_goes_to_the_watch_with_the_main_part_from_the_desc
                                             "10 min truchtu i 10 min schłodzenia. Całość 75 min.")], context=context)
     monday = plan["workouts"][0]
     kind, args = plan_workout_to_garmin(monday)
-    assert monday["duration_min"] == 50 and args["minutes"] == 30  # nie 55 min progu na zegarku
+    assert monday["duration_min"] == 40 and args["minutes"] == 30
 
 
 def test_a_continuous_session_is_capped_at_the_dose_even_without_a_description():
@@ -409,7 +421,29 @@ def test_a_continuous_session_is_capped_at_the_dose_even_without_a_description()
     context["week_days"][0]["max_minutes"] = 90
     plan = _normalize([_workout("2026-10-26", "threshold", duration_min=70, pace_target=None, hr_zone=4, name="Próg")],
                       context=context)
-    assert plan["workouts"][0]["duration_min"] == 50  # 30 min progu + 20 min rozgrzewki i schłodzenia
+    assert plan["workouts"][0]["duration_min"] == 40  # 5 + 30 + 5
+
+
+def test_long_run_share_uses_the_final_duration_after_fitting_the_quality_session():
+    context = _context()
+    for day in context["week_days"]:
+        day.update(available=True, max_minutes=90, pause_reason=None)
+    plan = _normalize([
+        _workout("2026-10-26", "tempo", duration_min=40, hr_zone=4,
+                 description="10 min w tempie, potem schłodzenie."),
+        _workout("2026-10-28", "easy", duration_min=20, hr_zone=2),
+        _workout("2026-10-30", "long", duration_min=60, hr_zone=2),
+    ], context=context)
+
+    assert [plan["workouts"][index]["duration_min"] for index in (0, 2, 4)] == [20, 20, 40]
+
+
+def test_week_cap_also_applies_when_the_only_run_is_a_quality_session():
+    context = _context()
+    context["runner"] = {"week_cap_min": 20}
+    context["week_days"][0]["max_minutes"] = 90
+    plan = _normalize([_workout("2026-10-26", "tempo", duration_min=45, hr_zone=4)], context=context)
+    assert sum(workout["duration_min"] or 0 for workout in plan["workouts"]) <= 20
 
 
 def test_distance_intervals_flow_through_normalize_garmin_and_steps():

@@ -1,6 +1,6 @@
-{% macro sync_progress(progress) -%}
+{% macro sync_progress(progress, key=None) -%}
   {# Bez znanego etapu pasek jest nieokreślony (animowany), zamiast udawać procenty. #}
-  <div class="sync-progress">
+  <div class="sync-progress"{% if key %} data-progress-key="{{ key }}"{% endif %}>
     {% if progress %}
       <progress max="100" value="{{ progress.percent }}" aria-label="Postęp synchronizacji">{{ progress.percent }}%</progress>
       <p class="mid">Krok {{ progress.step }} z {{ progress.steps }}: {{ progress.label }} · około {{ progress.percent }}% · trwa <span data-elapsed="{{ progress.elapsed_seconds }}">{{ progress.elapsed }}</span></p>

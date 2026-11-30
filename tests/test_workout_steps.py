@@ -39,7 +39,9 @@ def test_other_kinds():
 def test_plan_workouts_become_the_same_steps_as_the_watch():
     spec = spec_from_plan({"type": "easy", "duration_min": 40, "hr_zone": "Z2", "date": "2026-10-29"})
 
-    assert _labels(workout_steps(spec, FLOORS)) == [("Rozgrzewka", "6 min"), ("Bieg w strefie", "34 min")]
+    assert _labels(workout_steps(spec, FLOORS)) == [
+        ("Rozgrzewka", "5 min"), ("Bieg w strefie", "30 min"), ("Schłodzenie", "5 min"),
+    ]
     assert spec_from_plan({"type": "rest"}) is None
 
 

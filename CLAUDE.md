@@ -67,3 +67,13 @@ Jedna osoba na komputer; serwer nasłuchuje tylko na 127.0.0.1.
 - Aktualne prompty są wyłącznie w `ai/prompts/`; `docs/TRAINING_RULES.md` to opis dla ludzi i do promptu nie trafia.
 - Progi trenerskie (decyzje tygodnia, taper, przerwy, długi bieg) mają uzasadnienie w `docs/wiedza-trenerska.md`;
   przy zmianie liczby zaktualizuj też ten plik i, w razie potrzeby, sprawdź źródło w sieci.
+
+## Agent skills
+
+### Issue tracker
+
+Zadania śledzimy w GitHub Issues repozytorium `mdanielak/TrenerBiegowyAI`. Zobacz `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Projekt ma jeden kontekst domeny, opisany w głównym `GLOSSARY.md` i `docs/adr/`. Zobacz `docs/agents/domain.md`.

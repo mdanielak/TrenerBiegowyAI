@@ -6,13 +6,14 @@ do promptu planu tygodnia. Objętości rosną od tego, co biegacz faktycznie bie
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
-from pathlib import Path
+from datetime import date, timedelta
 
-from services import strategy as strategy_service
+from services import strategy
 from services.runner_profile import WINDOW_DAYS, _number, _run_day, _runs, goal_distance, short_pause_days
+from services.strategy import Phase, Strategy
 from services.training_specs import spec_for
-from trainer.files import write_atomic
+
+save_strategy = strategy.save_strategy
 
 MIN_WEEKS = 4
 # Średni wzrost tygodnia w strategii: „dołóż” +5–10% i co czwarty tydzień cofnięcia dają w praktyce ok. 3%
@@ -140,6 +141,18 @@ def _span(start: date, end: date) -> str:
     return f"{start:%d.%m.%Y}—{end:%d.%m.%Y}"
 
 
+def _phase_row(phase: Phase, hint: str, run_pace) -> str:
+    long_low, long_high = phase.long_km
+    if phase.km is None:
+        volume = f"redukcja objętości, long maks. {long_low}-{long_high} km"
+    else:
+        low, high = phase.km
+        weekly = f"zwykle {low}-{high} km" if high > low else f"ok. {high} km"
+        long_run = f"long {long_low}-{long_high} km" if long_high > long_low else f"long ok. {long_high} km"
+        volume = f"{weekly}{_minutes_note(low, high, run_pace)}, {long_run}{_minutes_note(long_low, long_high, run_pace)}"
+    return f"| {phase.name} | {_span(phase.start, phase.end)} | {volume} | {hint} |"
+
+
 def build_strategy_markdown(*, profile: dict, activities, today: date) -> str:
     """Zbuduj strategię (sam tekst) albo zgłoś ValueError z powodem zrozumiałym dla biegacza."""
     return build_strategy(profile=profile, activities=activities, today=today)[0]
@@ -150,8 +163,6 @@ def build_strategy(*, profile: dict, activities, today: date):
 
     Aplikacja czyta strukturę (zapisaną obok jako JSON), więc nie zależy od tego, jak wygląda tabela w tekście.
     """
-    from services.strategy import Phase, Strategy
-
     profile = profile or {}
     goal_key = goal_distance(profile)
     spec = spec_for(goal_key)
@@ -219,14 +230,10 @@ def build_strategy(*, profile: dict, activities, today: date):
         long_top = max(long_start, min(_weekly_volume(last, long_start, long_cap, _LONG_GROWTH),
                                        _long_share_cap(top, long_share, long_goal)))
         long_range = (max(long_low, 2), max(long_top, long_low))
-        # Format czyta parser strategii (services/strategy.py): „od-do km” albo „ok. N km”, gdy faza stoi w miejscu.
-        volume = f"zwykle {low}-{top} km" if top > low else f"ok. {top} km"
-        longs = (f"long {long_range[0]}-{long_range[1]} km" if long_range[1] > long_range[0]
-                 else f"long ok. {long_range[1]} km")
-        phases.append(Phase(name, start, end, (low, top), long_range))
+        phase = Phase(name, start, end, (low, top), long_range)
+        phases.append(phase)
         hint = hint.format(runs=runs, build=build_hint, specific=specific_hint)
-        rows.append(f"| {name} | {_span(start, end)} | {volume}{_minutes_note(low, top, run_pace)}, "
-                    f"{longs}{_minutes_note(long_range[0], long_range[1], run_pace)} | {hint} |")
+        rows.append(_phase_row(phase, hint, run_pace))
     # Taper: długi bieg o ok. 20–40% krótszy.
     low_share, high_share = (0.5, 0.6) if spec.category == "short" else (0.6, 0.8)
     taper_long = (max(round(long_range[1] * low_share), 3), max(round(long_range[1] * high_share), 4))
@@ -244,9 +251,9 @@ def build_strategy(*, profile: dict, activities, today: date):
                    "Rozważ późniejszy start albo cel „ukończyć spokojnie”, z marszem w razie potrzeby — "
                    "nie przyspieszaj budowania, żeby zdążyć.")
     taper_hint = "krótkie spokojne biegi, bez nowych bodźców" if level == "poczatkujacy" else _TAPER[1]
-    phases.append(Phase(_TAPER[0], taper_start, race, None, taper_long))
-    rows.append(f"| {_TAPER[0]} | {_span(taper_start, race)} | redukcja objętości, "
-                f"long maks. {taper_long[0]}-{taper_long[1]} km | {taper_hint} |")
+    taper = Phase(_TAPER[0], taper_start, race, None, taper_long)
+    phases.append(taper)
+    rows.append(_phase_row(taper, taper_hint, run_pace))
 
     target = profile.get("target_time") or ""
     target_seconds = _seconds(target)
@@ -269,7 +276,7 @@ def build_strategy(*, profile: dict, activities, today: date):
         low_5k, high_5k = _clock(target_seconds), _clock(max(target_seconds * 1.03, target_seconds + 30))
         test = f" Potwierdzeniem powinien być sprawdzian 5 km około **{low_5k}-{high_5k}**."
         test_5k_seconds = (_seconds(low_5k), _seconds(high_5k))
-    structured = Strategy(title="", phases=tuple(phases), long_run_target=long_range, test_10k_seconds=test_seconds,
+    structured = Strategy(title=title, phases=tuple(phases), long_run_target=long_range, test_10k_seconds=test_seconds,
                           runs_per_week=(max(frequency - 1, 1), frequency), test_5k_seconds=test_5k_seconds)
     basis = (f"ostatnie 4 tygodnie to średnio {str(round(weekly_km, 1)).replace('.', ',')} km tygodniowo, "
              f"najdłuższy bieg {str(round(longest_km, 1)).replace('.', ',')} km" if weekly_km
@@ -318,24 +325,4 @@ def build_strategy(*, profile: dict, activities, today: date):
         f"{_km_range(*long_range)}, brak narastającego bólu oraz kilka tygodni z rzędu z {runs} biegami/tydz.{test}",
         "",
     ])
-    from dataclasses import replace
-    return text, replace(structured, title=title)
-
-
-def save_strategy(text: str, *, path: Path | None = None, now: datetime | None = None, structured=None) -> Path:
-    """Zapisz strategię; dotychczasowa (np. pisana ręcznie) zostaje obok jako kopia, nigdy nie znika.
-
-    ``structured`` (``Strategy`` z ``build_strategy``) trafia obok jako JSON: aplikacja czyta go zamiast tabeli
-    z tekstu. Bez niego dawny JSON jest usuwany, żeby nie opisywał innej strategii niż tekst.
-    """
-    path = path or strategy_service.STRATEGY_PATH
-    if path.exists():
-        stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
-        path.replace(path.with_name(f"{path.stem}-poprzednia-{stamp}.md"))
-    write_atomic(path, text)
-    sidecar = strategy_service.structured_path(path)
-    if structured is not None:
-        write_atomic(sidecar, strategy_service.strategy_to_json(structured))
-    else:
-        sidecar.unlink(missing_ok=True)
-    return path
+    return text, structured

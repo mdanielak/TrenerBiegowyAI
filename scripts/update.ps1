@@ -79,7 +79,9 @@ try {
     }
 
     $unpacked = Join-Path $work "unpacked"
-    Expand-Archive -Path $zip -DestinationPath $unpacked -Force
+    # Katalog jest nowy, więc wystarczy przeciążenie dostępne także w .NET Framework Windows PowerShell.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $unpacked)
     # Paczka ma jeden katalog główny (TrenerBiegowyAI\); bierzemy go, gdy jest jedyny.
     $top = @(Get-ChildItem $unpacked)
     $source = if ($top.Count -eq 1 -and $top[0].PSIsContainer) { $top[0].FullName } else { $unpacked }

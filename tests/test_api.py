@@ -345,7 +345,8 @@ def test_dashboard_shows_running_sync_banner_refresh_and_disabled_button(tmp_pat
     assert "Trwa synchronizacja danych." in response.text
     assert 'http-equiv="refresh"' not in response.text
     assert "data-reload-when-done" in response.text  # pasek u góry sam odświeży stronę po końcu
-    assert '<button type="submit" disabled>' in response.text
+    assert re.search(r'<button\b[^>]*\bdisabled>', response.text)
+    assert "Synchronizowanie…" in response.text
 
 
 def test_dashboard_quiet_state_has_no_banner_or_refresh(tmp_path):

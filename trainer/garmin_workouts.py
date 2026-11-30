@@ -29,6 +29,7 @@ from garminconnect.workout import (
 from .config import GARMIN_EMAIL
 from .garmin_auth import ensure_token
 from services.workout_registry import record_added, record_deleted, record_updated, find_workout
+from services.workout_structure import estimate_interval_seconds
 
 logger = logging.getLogger(__name__)
 
@@ -244,7 +245,7 @@ class GarminWorkout:
 
     def hr_zone_run(self, name, duration_min, zone_number, date_str,
                     warmup_min=6, warmup_pace_faster=None,
-                    warmup_pace_slower=None):
+                    warmup_pace_slower=None, cooldown_min=0, phase_paces=None):
         """Bieg z alarmem strefy tętna.
 
         Garmin pilnuje górnej granicy strefy i ostrzega, gdy ją przekroczysz —
@@ -259,26 +260,27 @@ class GarminWorkout:
             zone_number: numer strefy w konfiguracji zegarka (1-5)
             warmup_min: rozgrzewka na tempo bez alarmu (0 = bez rozgrzewki)
         """
-        main_min = max(0, duration_min - warmup_min)
+        main_min = max(0, duration_min - warmup_min - cooldown_min)
+        targets = phase_paces or {"warmup": (warmup_pace_faster, warmup_pace_slower)}
         o = 1
         steps = []
         if warmup_min > 0:
-            steps.append(self._make_step(
-                o, StepType.WARMUP, "warmup", warmup_min * 60,
-                **self._warmup_target(warmup_pace_faster, warmup_pace_slower),
-            ))
+            steps.append(self._phase_step(o, "warmup", warmup_min, targets))
             o += 1
         steps.append(self._make_step(
             o, StepType.INTERVAL, "interval", main_min * 60,
             target_type_id=TargetType.HEART_RATE_ZONE, target_type_key="heart.rate.zone",
             zone_number=zone_number,
         ))
+        if cooldown_min > 0:
+            steps.append(self._phase_step(o + 1, "cooldown", cooldown_min, targets))
         wid = self._upload_and_schedule(
             name, duration_min * 60, steps, date_str,
             spec={'kind': 'hr_zone_run', 'duration_min': duration_min,
                   'zone_number': zone_number, 'warmup_min': warmup_min,
                   'warmup_pace_faster': warmup_pace_faster,
-                  'warmup_pace_slower': warmup_pace_slower},
+                  'warmup_pace_slower': warmup_pace_slower, 'cooldown_min': cooldown_min,
+                  'phase_paces': phase_paces},
         )
         print(f"  {date_str} {name}: ID={wid}")
         return wid
@@ -289,6 +291,11 @@ class GarminWorkout:
             return {}
         return {"target_type_id": TargetType.PACE_ZONE, "target_type_key": "pace.zone",
                 "target_value_one": self._pace_to_ms(faster), "target_value_two": self._pace_to_ms(slower)}
+
+    def _phase_step(self, order, phase, minutes, phase_paces):
+        step_type = StepType.WARMUP if phase == "warmup" else StepType.COOLDOWN
+        pace = (phase_paces or {}).get(phase, (None, None))
+        return self._make_step(order, step_type, phase, minutes * 60, **self._warmup_target(*pace))
 
     def easy_run_zoned(self, name, date_str, main_min, zone_number=2,
                        warmup_min=6, warmup_pace_faster=None,
@@ -414,7 +421,7 @@ class GarminWorkout:
                 "target_value_one": self._pace_to_ms(pace_faster), "target_value_two": self._pace_to_ms(pace_slower)}
 
     def tempo_run(self, name, tempo_min, pace_faster=None, pace_slower=None,
-                  warmup_min=10, cooldown_min=10, date_str=None, zone_number=None):
+                  warmup_min=10, cooldown_min=10, date_str=None, zone_number=None, phase_paces=None):
         """
         Ciągły bieg tempowy na progu.
 
@@ -430,26 +437,26 @@ class GarminWorkout:
         o = 1
         steps = []
         if warmup_min > 0:
-            steps.append(self._make_step(o, StepType.WARMUP, "warmup", warmup_min * 60))
+            steps.append(self._phase_step(o, "warmup", warmup_min, phase_paces))
             o += 1
         steps.append(self._make_step(o, StepType.INTERVAL, "interval", tempo_min * 60, **target))
         o += 1
         if cooldown_min > 0:
-            steps.append(self._make_step(o, StepType.COOLDOWN, "cooldown", cooldown_min * 60))
+            steps.append(self._phase_step(o, "cooldown", cooldown_min, phase_paces))
 
         total = sum(s.endConditionValue for s in steps)
         wid = self._upload_and_schedule(
             name, total, steps, date_str,
             spec={'kind': 'tempo_run', 'tempo_min': tempo_min,
                   'pace_faster': pace_faster, 'pace_slower': pace_slower, 'zone_number': zone_number,
-                  'warmup_min': warmup_min, 'cooldown_min': cooldown_min},
+                  'warmup_min': warmup_min, 'cooldown_min': cooldown_min, 'phase_paces': phase_paces},
         )
         print(f"  {date_str} {name}: ID={wid}")
         return wid
 
     def threshold_intervals(self, name, num_intervals, work_sec=None, rest_sec=0,
-                            pace_faster=None, pace_slower=None, warmup_min=10,
-                            cooldown_min=10, date_str=None, zone_number=None, work_m=None):
+                            pace_faster=None, pace_slower=None, warmup_min=10, cooldown_min=10,
+                            date_str=None, zone_number=None, work_m=None, phase_paces=None):
         """
         Interwały progowe lub szybkościowe z przerwami (czasowe albo dystansowe ``work_m``).
 
@@ -466,7 +473,7 @@ class GarminWorkout:
         o = 1
         steps = []
         if warmup_min > 0:
-            steps.append(self._make_step(o, StepType.WARMUP, "warmup", warmup_min * 60))
+            steps.append(self._phase_step(o, "warmup", warmup_min, phase_paces))
             o += 1
         for i in range(num_intervals):
             if work_m:
@@ -478,15 +485,10 @@ class GarminWorkout:
                 steps.append(self._make_step(o, StepType.RECOVERY, "recovery", rest_sec))
                 o += 1
         if cooldown_min > 0:
-            steps.append(self._make_step(o, StepType.COOLDOWN, "cooldown", cooldown_min * 60))
+            steps.append(self._phase_step(o, "cooldown", cooldown_min, phase_paces))
 
         if work_m:
-            if pace_slower and ":" in str(pace_slower):
-                parts = str(pace_slower).strip().split(":")
-                sec_per_km = int(parts[0]) * 60 + int(parts[1])
-            else:
-                sec_per_km = 300
-            work_est = round(work_m * sec_per_km / 1000)
+            work_est = estimate_interval_seconds(work_m, pace_slower)
             total = (warmup_min + cooldown_min) * 60 + num_intervals * work_est + max(num_intervals - 1, 0) * rest_sec
         else:
             total = sum(s.endConditionValue for s in steps)
@@ -495,7 +497,7 @@ class GarminWorkout:
             spec={'kind': 'threshold_intervals', 'num_intervals': num_intervals,
                   'work_sec': work_sec, 'work_m': work_m, 'rest_sec': rest_sec,
                   'pace_faster': pace_faster, 'pace_slower': pace_slower, 'zone_number': zone_number,
-                  'warmup_min': warmup_min, 'cooldown_min': cooldown_min},
+                  'warmup_min': warmup_min, 'cooldown_min': cooldown_min, 'phase_paces': phase_paces},
         )
         print(f"  {date_str} {name}: ID={wid}")
         return wid
@@ -638,11 +640,14 @@ def build_workout(gw, kind, name, **kwargs) -> int:
         'easy': lambda: gw.easy_run(name, kwargs['minutes'], kwargs['date']),
         'tempo': lambda: gw.tempo_run(name, kwargs['minutes'], kwargs.get('pace_from'),
                                       kwargs.get('pace_to'), date_str=kwargs['date'],
-                                      zone_number=kwargs.get('zone_number')),
+                                      zone_number=kwargs.get('zone_number'), warmup_min=kwargs.get('warmup_min', 10),
+                                      cooldown_min=kwargs.get('cooldown_min', 10), phase_paces=kwargs.get('phase_paces')),
         'intervals': lambda: gw.threshold_intervals(
             name, kwargs['repeats'], kwargs.get('work_seconds'), kwargs['rest_seconds'],
             kwargs.get('pace_from'), kwargs.get('pace_to'), date_str=kwargs['date'],
-            zone_number=kwargs.get('zone_number'), work_m=kwargs.get('work_meters')),
+            zone_number=kwargs.get('zone_number'), work_m=kwargs.get('work_meters'),
+            warmup_min=kwargs.get('warmup_min', 10), cooldown_min=kwargs.get('cooldown_min', 10),
+            phase_paces=kwargs.get('phase_paces')),
         'run_walk': lambda: gw.run_walk(
             name, kwargs['repeats'], kwargs['run_seconds'], kwargs['walk_seconds'],
             kwargs['date'], warmup_min=kwargs.get('warmup_min', 5),
@@ -653,7 +658,8 @@ def build_workout(gw, kind, name, **kwargs) -> int:
             name, kwargs['minutes'], kwargs['zone_number'], kwargs['date'],
             warmup_min=kwargs.get('warmup_min', 6),
             warmup_pace_faster=kwargs.get('warmup_pace_faster'),
-            warmup_pace_slower=kwargs.get('warmup_pace_slower')),
+            warmup_pace_slower=kwargs.get('warmup_pace_slower'),
+            cooldown_min=kwargs.get('cooldown_min', 0), phase_paces=kwargs.get('phase_paces')),
         'easy_run_zoned': lambda: gw.easy_run_zoned(
             name, kwargs['date'], kwargs['main_minutes'],
             zone_number=kwargs.get('zone_number', 2), warmup_min=kwargs.get('warmup_min', 6),

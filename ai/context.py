@@ -115,6 +115,19 @@ def _compute_weekly_load(data, today=None):
     }
 
 
+def training_signals(data, today):
+    """Dane treningowe i zdrowotne wspólne dla rekomendacji dnia i planu tygodnia."""
+    from services.journal import summary_for_ai
+
+    return {
+        "recent_activities": _get_recent_activities(data),
+        "weekly_load": _compute_weekly_load(data, today),
+        "health_metrics": _get_health_snapshot(data, today.date().isoformat()),
+        "hrv_alert": check_hrv_alert(data.get("hrv", [])),
+        "journal": summary_for_ai(today=today.date()),
+    }
+
+
 def build_training_context(data, plan=None, today=None):
     """Build the context dict for AI coach.
 
@@ -131,18 +144,12 @@ def build_training_context(data, plan=None, today=None):
     if today is None:
         today = datetime.now()
 
-    recent = _get_recent_activities(data)
-    health = _get_health_snapshot(data, today.date().isoformat())
-    weekly = _compute_weekly_load(data, today)
-    hrv_alert = check_hrv_alert(data.get('hrv', []))
+    signals = training_signals(data, today)
 
     # Get today's plan
     if plan is None:
         plan = find_current_plan(today)
     today_workout = get_today_workout_from_plan(plan, today) if plan else None
-
-    from services.journal import summary_for_ai
-    journal = summary_for_ai(today=(today or datetime.now()).date())
 
     # Za każdym razem z dysku: cel zmieniony w kreatorze ma trafić do najbliższego planu.
     profile = _load_runner_profile()
@@ -156,17 +163,13 @@ def build_training_context(data, plan=None, today=None):
     runner = build_runner_profile(
         activities=data.get('activities'), profile=profile, today=today.date(),
         rhr_trend=rhr_trend, previous_plan=plan,
-        pain=bool((journal or {}).get("pain_days")), hrv=data.get('hrv'))
+        pain=bool((signals["journal"] or {}).get("pain_days")), hrv=data.get('hrv'))
     return {
         "runner": runner,
         "runner_profile": profile,
         "goal": _goal_from_profile(profile),
-        "recent_activities": recent,
-        "weekly_load": weekly,
+        **signals,
         "today_plan": today_workout,
-        "health_metrics": health,
-        "hrv_alert": hrv_alert,
-        "journal": journal,
     }
 
 

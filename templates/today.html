@@ -26,7 +26,7 @@
         <form method="post" action="/actions/sync" class="row">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="fresh" value="1">
-          <button type="submit">Pobierz dane z zegarka</button>
+          <button type="submit" data-busy-label="Uruchamiam synchronizację…"><span>Pobierz dane z zegarka</span></button>
           <span class="tile-foot">Za pierwszym razem może to potrwać kilkanaście minut.</span>
         </form>
       {% endif %}
@@ -43,8 +43,8 @@
     </div>
     <form method="post" action="/actions/sync">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit"{% if sync_banner.disabled %} disabled{% endif %}>
-        {{ ico.refresh(18) }}<span>Zsynchronizuj dane</span>
+      <button type="submit"{% if not is_stale %} class="btn-secondary"{% endif %} data-busy-label="Uruchamiam synchronizację…"{% if sync_banner.disabled %} disabled{% endif %}>
+        {{ ico.refresh(18) }}<span>{{ 'Synchronizowanie…' if sync_banner.disabled else 'Zsynchronizuj dane' }}</span>
       </button>
     </form>
   </div>
@@ -63,7 +63,7 @@
     {% endif %}
 
     {% if sync_banner.message and not sync_banner.disabled %}
-      <div class="banner info">
+      <div class="banner {{ sync_banner.tone|default('info') }}" role="{{ 'alert' if sync_banner.tone == 'bad' else 'status' }}">
         {{ ico.info() }}
         <div class="banner-body">
           <p class="banner-title">{{ sync_banner.message }}</p>
@@ -82,21 +82,9 @@
       </div>
     {% endif %}
 
-    {% if health_alert %}
-      <div class="health-alert {{ health_alert.tone }}" role="alert">
-        <img class="asset" src="/assets/07_ui_icons/tile_alert.png" width="40" height="40" alt="">
-        <div class="banner-body">
-          <p class="health-alert-title">{{ health_alert.title }}</p>
-          <ul class="health-alert-reasons">
-            {% for reason in health_alert.reasons %}<li>{{ reason }}</li>{% endfor %}
-          </ul>
-          <p class="mid">{% if pause %}<strong class="health-alert-pause">Trwa przerwa treningowa — odpoczywaj zgodnie z jej planem.</strong>{% else %}{{ health_alert.advice }}{% endif %} <a href="/analysis">Skąd ta ocena</a></p>
-        </div>
-      </div>
-    {% endif %}
-
     {# Najpierw decyzja dnia (trening i gotowość), potem sygnały, które ją uzasadniają. #}
     {% set rest_today = plan_workout and plan_workout.is_rest and not workout %}
+    {% set paused_workout = pause and ((workout and not workout.execution.happened) or (plan_workout and not plan_workout.is_rest)) %}
     {# Jedna karta „Dziś”: decyzja i trening po lewej, ocena gotowości jako uzasadnienie po prawej — bez trzech powtórzeń tej samej odpowiedzi. #}
     <section class="card today-card">
       <div class="today-grid">
@@ -104,7 +92,7 @@
         <div class="card-head">
           <h2><img class="asset head-icon" src="/assets/07_ui_icons/tile_sessions.png" width="28" height="28" alt=""><span>Trening na dziś</span></h2>
           <span class="row">
-            {% if pause and ((workout and not workout.execution.happened) or (plan_workout and not plan_workout.is_rest)) %}
+            {% if paused_workout %}
               <span class="pill warn">Nie wykonuj</span>
             {% elif workout %}
               <span class="pill {{ workout.status_class }}">{{ workout.status_label }}</span>
@@ -113,13 +101,33 @@
           </span>
         </div>
 
-        {% if pause and ((workout and not workout.execution.happened) or (plan_workout and not plan_workout.is_rest)) %}
-          <div class="banner warn pause-banner" role="status">
+        {% if pause %}
+          <div class="banner warn today-guidance" role="status">
             {{ ico.info() }}
             <div class="banner-body">
-              <p class="banner-title">Ten trening nie uwzględnia przerwy.</p>
-              <p class="mid">Nie wykonuj go ani nie wysyłaj na zegarek. Przerwa: {{ pause.reason }}{% if pause.dates %} ({{ pause.dates }}){% endif %}.{% if workout or (plan_workout and plan_workout.garmin_upload) %} Jeśli trening jest już na zegarku, usuń go w Garmin Connect.{% endif %} {% if pause.week %}<a href="/plan?week={{ pause.week }}">Ułóż plan ponownie</a>, żeby uwzględnił przerwę.{% endif %}</p>
+              <p class="banner-title">Przerwa treningowa · dziś odpoczynek</p>
+              <p class="mid">{{ pause.reason }}{% if pause.dates %} ({{ pause.dates }}){% endif %}{% if pause.reason or pause.dates %}.{% endif %}
+                {% if paused_workout %}Nie wykonuj ani nie wysyłaj tego treningu.{% if workout or (plan_workout and plan_workout.garmin_upload) %} Jeśli trening jest na zegarku, usuń go w Garmin Connect.{% endif %}
+                  {% if pause.week %}<a href="/plan?week={{ pause.week }}">Ułóż plan ponownie</a>, żeby uwzględnił przerwę.{% endif %}
+                {% endif %}
+              </p>
             </div>
+          </div>
+        {% elif health_alert %}
+          <div class="health-alert today-guidance {{ health_alert.tone }}" role="alert">
+            <img class="asset" src="/assets/07_ui_icons/tile_alert.png" width="32" height="32" alt="">
+            <div class="banner-body">
+              <p class="health-alert-title">{{ health_alert.title }}</p>
+              <ul class="health-alert-reasons">
+                {% for reason in health_alert.reasons %}<li>{{ reason }}</li>{% endfor %}
+              </ul>
+              <p class="mid">{{ health_alert.advice }} <a href="/analysis">Skąd ta ocena</a></p>
+            </div>
+          </div>
+        {% elif suggestion and not rest_today and not ai_recommendation %}
+          <div class="banner info today-guidance">
+            {{ ico.info() }}
+            <div class="banner-body"><p class="banner-title">{{ suggestion|capitalize }}.</p></div>
           </div>
         {% endif %}
 
@@ -244,7 +252,7 @@
                 </div>
                 <div class="sync-progress" data-review-loading role="status" hidden>
                   <progress aria-label="Trener ocenia trening"></progress>
-                  <p class="mid">Trener ocenia trening. To zwykle trwa kilkanaście sekund, strona się nie odświeży.</p>
+                  <p class="mid">Trener ocenia trening. Ocena pojawi się tutaj automatycznie, zwykle po kilkunastu sekundach.</p>
                 </div>
                 <p class="mid review-error" data-review-error role="alert" hidden></p>
               </div>
@@ -304,17 +312,18 @@
             </span>
           </div>
 
+          {% if not health_alert and not pause %}
           <div>
             <span class="verdict {{ report.readiness.level }}">
               {% if report.readiness.level == 'ready' %}{{ ico.check(15) }}
               {% elif report.readiness.level == 'ready_with_reserves' %}{{ ico.info(15) }}
               {% else %}{{ ico.moon(15) }}{% endif %}
-              <span>{% if pause %}Przerwa — dziś bez treningu{% elif rest_today and report.readiness.level == 'ready' %}Organizm gotowy{% else %}{{ readiness_label|capitalize }}{% endif %}</span>
+              <span>{% if rest_today and report.readiness.level == 'ready' %}Organizm gotowy{% else %}{{ readiness_label|capitalize }}{% endif %}</span>
             </span>
           </div>
 
-          {% if not pause and not rest_today and not ai_recommendation %}<p class="today-hint">{{ suggestion|capitalize }}.</p>{% endif %}
-          <p class="ring-caption">Ocena pomiarów z zegarka.{% if pause %} Trwa przerwa: wynik nie zmienia decyzji o odpoczynku.{% endif %} <a class="ring-link" href="/analysis">Zobacz uzasadnienie</a></p>
+          {% endif %}
+          <p class="ring-caption">Ocena na podstawie pomiarów z zegarka.{% if not health_alert or pause %} <a class="ring-link" href="/analysis">Zobacz uzasadnienie</a>{% endif %}</p>
       </aside>
       </div>
     </section>
@@ -468,7 +477,7 @@
         {% if pause %}
           <div class="empty-art compact">
             <img class="asset" src="/assets/03_activity/rest_day.png" width="72" height="72" alt="">
-            <p>Trwa przerwa{% if pause.dates %} ({{ pause.dates }}){% endif %}. Dziś bez treningu.</p>
+            <p>Przerwa{% if pause.dates %} · {{ pause.dates }}{% endif %}</p>
           </div>
         {% elif report.availability and report.availability.available %}
           <div class="list-item">

@@ -121,7 +121,26 @@ def test_moving_quality_workout_to_shorter_day_clips_and_syncs_intervals(tmp_pat
         repetitions=5, work_seconds=180, rest_seconds=120,
     )
     plan_service.save_plan(plan)
-    set_weekly_availability("sun", True, 20, 40)
+    set_weekly_availability("sun", True, 20, 30)
     edit_plan_workout(week_start=WEEK, day="2026-10-03", action="move", target="2026-10-04", today=TODAY)
     sunday = _day("2026-10-04")
-    assert sunday["type"] == "intervals" and sunday["duration_min"] == 40 and sunday["repetitions"] == 4
+    assert sunday["type"] == "intervals" and sunday["duration_min"] == 28 and sunday["repetitions"] == 4
+    assert "4 × 3 min" in sunday["name"]
+
+
+def test_moving_continuous_session_preserves_the_main_part_on_the_watch(plans_dir):
+    from services.workout_steps import spec_from_plan, workout_steps
+    from trainer.preferences import set_weekly_availability
+
+    plan = _future_plan()
+    plan["workouts"][5].update(
+        type="tempo", name="Tempo 55 min", description="25 min w tempie", duration_min=55, hr_zone="Z4",
+    )
+    plan_service.save_plan(plan)
+    set_weekly_availability("sun", True, 20, 50)
+
+    edit_plan_workout(week_start=WEEK, day="2026-10-03", action="move", target="2026-10-04", today=TODAY)
+
+    sunday = _day("2026-10-04")
+    assert sunday["duration_min"] == 35
+    assert [step["minutes"] for step in workout_steps(spec_from_plan(sunday))] == [5, 25, 5]

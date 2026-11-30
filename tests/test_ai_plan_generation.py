@@ -80,6 +80,18 @@ class _Provider:
         )
 
 
+def test_message_describes_the_same_duration_limits_that_normalization_applies():
+    from services.plan import normalize_plan
+
+    context = _context()
+    context["week_days"][0]["max_minutes"] = 90
+    response = {"workouts": [{"date": WEEK[0][1], "kind": "long", "duration_min": 80, "hr_zone": 2}]}
+    workout = normalize_plan(response, context=context)["workouts"][0]
+
+    assert workout["duration_min"] == 49
+    assert "długi bieg najwyżej 49 min" in build_plan_message(context)
+
+
 def test_generate_week_plan_uses_deterministic_parameters():
     provider = _Provider()
     result = generate_week_plan(provider, _context())
@@ -262,17 +274,18 @@ def test_the_prompt_examples_survive_the_app_rules_unchanged():
     import re
     from pathlib import Path
 
-    from services.plan import PLAN_KINDS, QUALITY_KINDS, _quality_target
+    from services.plan import normalize_plan
 
     text = Path("ai/prompts/przyklady.md").read_text(encoding="utf-8")
     examples = [json.loads(raw) for raw in re.findall(r"`(\{.*?\})`", text)]
     assert len(examples) >= 4
+    context = _context()
     for example in examples:
-        assert example["kind"] in PLAN_KINDS
-        if example["kind"] in QUALITY_KINDS:
-            assert _quality_target(example) is not None
+        response = {"workouts": [dict(example, date=WEEK[0][1])]}
+        workout = normalize_plan(response, context=context)["workouts"][0]
+        assert workout["type"] == example["kind"]
         if example["kind"] == "intervals":
-            assert all(example.get(key) for key in ("repetitions", "work_seconds", "rest_seconds"))
+            assert all(workout[key] == example[key] for key in ("repetitions", "work_seconds", "rest_seconds"))
 
 
 def test_a_cut_off_answer_is_retried_with_a_larger_length_limit():

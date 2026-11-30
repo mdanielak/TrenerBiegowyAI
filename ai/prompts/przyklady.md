@@ -15,12 +15,12 @@ Przykładowy dzień wolny: `{"kind": "rest", "name": "Odpoczynek i równowaga", 
 ## Przykład 3 — zaawansowany po 3,5 tygodnia przerwy, wrażliwy Achilles
 Dane: przed przerwą około 60 km tygodniowo; cel 10 km; przerwa po przeziębieniu; w profilu „dawna tkliwość prawego ścięgna Achillesa”.
 Decyzja: mimo poziomu zaawansowanego powrót po przerwie i wrażliwe ścięgno wykluczają odcinki, sprinty i podbiegi; dwa tygodnie wyłącznie spokojnie, od około połowy dawnego czasu, z dniem przerwy między biegami.
-Przykładowy trening: `{"kind": "easy", "name": "Spokojne wprowadzenie 40 min", "duration_min": 40, "hr_zone": 2, "description": "Przed wyjściem 5 minut krążeń stawów i łagodnych wspięć na palce. Pierwsze 10 minut bardzo wolny trucht, potem swobodna rozmowa przez cały bieg. Bez przebieżek, krótki, stabilny krok na równej nawierzchni."}`
+Przykładowy trening: `{"kind": "easy", "name": "Spokojne wprowadzenie 40 min", "duration_min": 40, "hr_zone": 2, "description": "5 min rozgrzewki (6:45–7:45 min/km), 30 min w strefie 2 w tempie rozmowy i 5 min schłodzenia (6:15–7:45 min/km). Bez przebieżek, krótki, stabilny krok na równej nawierzchni."}`
 
 ## Przykład 4 — akcent bez wyniku z zawodów
 Dane: poziom regularny, 4 biegi w tygodniu, cel półmaraton za 20 tygodni, DECYZJA TYGODNIA „dołóż”, brak wyników z zawodów i brak niedawnych akcentów z tempem.
 Decyzja: jeden akcent progowy prowadzony tętnem i oddechem, bez wymyślonego tempa (`pace_target` null, strefa części głównej w `hr_zone`). Odcinki z przerwami zapisujesz jako `intervals` (zegarek pokaże każdy odcinek osobno); `threshold` i `tempo` to jeden ciągły odcinek.
-Przykładowy trening: `{"kind": "intervals", "name": "Odcinki progowe 3 × 8 min", "duration_min": 50, "hr_zone": 4, "pace_target": null, "repetitions": 3, "work_seconds": 480, "rest_seconds": 120, "description": "10 min spokojnej rozgrzewki, 3 × 8 min „komfortowo trudno” (da się powiedzieć krótkie zdanie, wysiłek 7/10), między odcinkami 2 min truchtu, 10 min schłodzenia. Tempo dopasuj do odczucia — zegarek pilnuje strefy 4."}`
+Przykładowy trening: `{"kind": "intervals", "name": "Odcinki progowe 3 × 8 min", "duration_min": 38, "hr_zone": 4, "pace_target": null, "repetitions": 3, "work_seconds": 480, "rest_seconds": 120, "description": "5 min rozgrzewki (6:45–7:45 min/km), 3 × 8 min „komfortowo trudno” w strefie 4, między odcinkami 2 min truchtu, na koniec 5 min schłodzenia (6:15–7:45 min/km)."}`
 
 ## Przykład 5 — tydzień cofnięcia po trzech wzrostach
 Dane: poziom regularny, cel 10 km za 12 tygodni, trzy ostatnie tygodnie rosła objętość, pomiary bez sygnałów zmęczenia; DECYZJA TYGODNIA „tydzień cofnięcia”.

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Decyzja tygodnia: pięć stopni, limity minut tygodnia i długiego biegu, taper i powody prostym językiem.
 
-Czysta logika liczb (bez danych z zegarka w surowej postaci). Profil biegacza (``services.runner_profile``)
-zbiera dane i woła te funkcje; te same liczby trafiają do promptu (LIMITY APLIKACJI) i do bezpieczników planu.
+Moduł przygotowuje decyzję dla planowanego tygodnia z profilu, notatki i strategii. Te same limity
+trafiają do promptu (LIMITY APLIKACJI) i do bezpieczników planu.
 Uzasadnienie progów: ``docs/wiedza-trenerska.md``.
 """
 from __future__ import annotations
@@ -130,6 +130,33 @@ def easy_run_limit(runner, longest) -> int:
     elif runner.get("decision_cause") == "after_marathon_2":
         limit = min(limit, AFTER_MARATHON_2_EASY_MAX, long_run_limit(runner, longest))
     return limit
+
+
+@dataclass(frozen=True)
+class RunDurationLimits:
+    longest: int
+    easy: int
+    long: int
+
+    def describe(self) -> str:
+        return f"długi bieg najwyżej {self.long} min, bieg łatwy i akcent najwyżej {self.easy} min"
+
+
+def run_duration_limits(runner, recent_activities=()) -> RunDurationLimits | None:
+    """Rozstrzygnij źródło historii raz dla opisu i egzekwowania limitów."""
+    runner = runner or {}
+    longest = runner.get("longest_min")
+    if not longest:
+        durations = []
+        for activity in recent_activities or ():
+            try:
+                durations.append(float(activity.get("duration_min")))
+            except (AttributeError, TypeError, ValueError):
+                continue
+        longest = round(max((value for value in durations if value > 0), default=0))
+    if not longest:
+        return None
+    return RunDurationLimits(longest, easy_run_limit(runner, longest), long_run_limit(runner, longest))
 
 
 def week_reference(week_minutes: list[float]) -> float | None:
@@ -368,3 +395,29 @@ def decide_week(*, pain, rhr_up, struggling, hrv_low, adherence, returning, hr_t
     else:
         decision, cause = "doloz", "ready"
     return WeekDecision(decision, cause, taper_factor, taper)
+
+
+def prepare_week_decision(*, data, profile, today, monday, previous_plan, journal, trends):
+    """Ustal decyzję dla tego samego poniedziałku w podsumowaniu i planie."""
+    from services.ai_notes import note_for_week
+    from services.runner_profile import build_runner_profile
+    from services.strategy import load_strategy_document
+
+    try:
+        note = note_for_week(monday)
+    except OSError:
+        note = ""
+
+    document = load_strategy_document()
+    phase = document.strategy.phase_for(monday) if document.strategy else None
+    peak_km = None
+    if phase and phase.km and (phase.name != "Baza" or phase.km[0] == phase.km[1]):
+        peak_km = phase.km[1]
+
+    runner = build_runner_profile(
+        activities=data.get("activities"), profile=profile, today=today,
+        rhr_trend=((trends or {}).get("metrics") or {}).get("rhr"),
+        previous_plan=previous_plan, pain=bool((journal or {}).get("pain_days")),
+        user_request=bool(note), hrv=data.get("hrv"), plan_monday=monday, phase_peak_km=peak_km,
+    )
+    return runner, note, document.text

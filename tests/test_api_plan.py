@@ -119,6 +119,19 @@ def test_plan_warns_about_upcoming_workouts_during_a_pause(monkeypatch):
     assert past['pause_conflicts'] == []
 
 
+def test_next_workout_skips_paused_days(monkeypatch):
+    from api.routers.plans import plan_page_context
+
+    monkeypatch.setattr("trainer.preferences.get_active_pause",
+                        lambda day: {"reason": "Przerwa"} if day == "2026-10-02" else None)
+    plan = _plan()
+    plan["workouts"][4] = _plan_workout()
+    plan["workouts"][5] = dict(_plan_workout(), date="2026-10-03", day="sat")
+
+    page = plan_page_context(today=datetime(2026, 10, 2), plan_data=plan)
+    assert page["next_workout"]["date"] == "2026-10-03"
+
+
 def _execution():
     return {
         "happened": False,
@@ -239,6 +252,17 @@ def test_plan_page_lists_notes_only_for_days_that_have_them(tmp_path):
     assert "Zostaw siły na weekend." in response.text
     assert "Przerwa z powodu bólu kolana." in response.text
     assert "Uwagi do planu" not in response.text
+
+
+def test_upcoming_unsent_workout_shows_the_steps_that_will_go_to_garmin(tmp_path):
+    plan = _plan()
+    plan["workouts"][4] = _plan_workout()
+    with TestClient(_app(tmp_path, plan=plan)) as client:
+        response = client.get("/plan")
+
+    dialog = response.text.split('id="szczegoly-2026-10-02"', 1)[1].split("</dialog>", 1)[0]
+    assert "Rozgrzewka" in dialog and "6:45–7:45" in dialog
+    assert "Schłodzenie" in dialog and "6:15–7:45" in dialog
 
 
 def test_plan_page_navigates_between_weeks_relative_to_the_displayed_one(tmp_path):
@@ -387,7 +411,9 @@ def test_plan_page_accepts_chart_from_older_server(tmp_path, monkeypatch):
 
 def test_finished_plan_reloads_asks_to_send_and_marks_watch_days(tmp_path):
     store = JobStore(tmp_path / "jobs")
-    with TestClient(_app(tmp_path, plan=_plan())) as client:
+    plan = _plan()
+    plan["workouts"][4] = _plan_workout()
+    with TestClient(_app(tmp_path, plan=plan)) as client:
         job = store.submit("plan", {"week": "2026-09-28"})  # po starcie, jak zadanie z tej sesji
         store.mark_running(job.id)
         running = client.get("/plan?week=2026-09-28").text
@@ -427,8 +453,8 @@ def test_plan_cannot_be_started_while_sync_runs(tmp_path):
                                headers={"Origin": "http://testserver"}, follow_redirects=False)
 
     plan_form = page.split('action="/actions/plan"', 1)[1].split("</form>", 1)[0]
-    assert '<button type="submit" disabled>' in plan_form
-    assert "plan ułożysz zaraz po niej" in page
+    assert re.search(r'<button\b[^>]*\bdisabled>', plan_form)
+    assert "Plan ułożysz po synchronizacji." in page
     assert response.status_code == 303
     assert [job.operation for job in store.list_jobs().jobs] == ["sync"] and calls == []
 
@@ -448,6 +474,30 @@ def test_running_plan_job_shows_a_progress_bar(tmp_path):
         page = client.get("/plan").text
 
     assert 'aria-label="Postęp układania planu"' in page and "zwykle około 40 s" in page
+    assert re.search(r'<progress aria-label="Postęp układania planu"></progress>', page)
+
+
+def test_sending_the_plan_shows_progress_without_a_percentage(tmp_path):
+    store = JobStore(tmp_path / "jobs")
+    plan = _plan()
+    plan["workouts"][4] = _plan_workout()
+    with TestClient(_app(tmp_path, plan=plan)) as client:
+        store.mark_running(store.submit("plan_push", {"week_start": "2026-09-28"}).id)
+        page = client.get("/plan").text
+
+    assert '<progress aria-label="Wysyłanie treningów do Garmina"></progress>' in page
+    assert "Ułóż ponownie" in page
+    assert page.index("Dzień po dniu") < page.index("Cel tygodnia")
+
+
+def test_home_puts_one_health_recommendation_above_the_workout(tmp_path):
+    report = _report(hrv_alert={"days": 6})
+    with TestClient(_app(tmp_path, report=report)) as client:
+        page = client.get("/").text
+
+    assert page.count("Uważaj dziś na intensywność") == 1
+    assert page.index("Trening na dziś") < page.index("Uważaj dziś na intensywność") < page.index("Na dziś nie ma")
+    assert "Realizuj zaplanowany trening spokojnie" not in page
 
 
 def _turn(date, created, message, answer, warnings=()):
@@ -528,7 +578,7 @@ def test_plan_page_shows_the_week_stage_with_icon_and_reason(tmp_path):
     plan = {**_future_plan(), "week_decision": "doloz", "week_decision_reason": "Plan wykonany, a pomiary nie pokazują zmęczenia."}
     with TestClient(_app(tmp_path, plan=plan)) as client:
         page = client.get("/plan?week=2026-09-28").text
-    assert "Ten tydzień to:" in page and 'data-stage="doloz"' in page and "Dołóż" in page
+    assert 'aria-label="Decyzja tygodnia"' in page and 'data-stage="doloz"' in page and "Dołóż" in page
     assert "Plan wykonany, a pomiary nie pokazują zmęczenia." in page
     assert "Ten tydzień to:" not in _app_page_without_stage(tmp_path)
 

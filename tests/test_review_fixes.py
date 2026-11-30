@@ -21,16 +21,16 @@ def test_active_pause_wins_over_a_workout_planned_before_it():
                      execution=_execution(happened=False, activity_id=None))
     page = TestClient(create_app(report_provider=lambda: report)).get("/").text
 
-    assert "Przerwa: Choroba: przeziębienie" in page
-    assert "Nie wykonuj go ani nie wysyłaj na zegarek" in page and 'href="/plan?week=2026-09-28">Ułóż plan ponownie</a>' in page
+    assert "Choroba: przeziębienie" in page
+    assert "Nie wykonuj ani nie wysyłaj tego treningu" in page and 'href="/plan?week=2026-09-28">Ułóż plan ponownie</a>' in page
     assert '<span class="pill warn">Nie wykonuj</span>' in page and "Do zrobienia" not in page
-    assert "Dziś bez treningu." in page
+    assert "Przerwa treningowa · dziś odpoczynek" in page
 
 
 def test_workout_done_during_a_pause_is_still_shown_without_the_pause_notice():
     report = _report(active_pause=PAUSE, execution=_execution())
     page = TestClient(create_app(report_provider=lambda: report)).get("/").text
-    assert "Dziś trwa przerwa" not in page and "Znaleziono wykonanie" in page
+    assert "Nie wykonuj ani nie wysyłaj tego treningu" not in page and "Znaleziono wykonanie" in page
 
 
 @pytest.mark.parametrize("path", ["/", "/plan", "/analysis"])
@@ -107,5 +107,5 @@ def test_today_shows_the_workout_profile_and_greys_it_out_during_a_pause():
 
     paused = TestClient(create_app(report_provider=lambda: _report(
         planned=planned, active_pause=PAUSE, execution=_execution(happened=False, activity_id=None)))).get("/").text
-    assert 'workout-profile' not in paused and 'pause-banner' in paused
+    assert 'workout-profile' not in paused and "Przerwa treningowa · dziś odpoczynek" in paused
     assert 'Szczegóły treningu ukryto na czas przerwy.' in paused

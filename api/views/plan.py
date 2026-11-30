@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from api.views.common import _MONTHS_GENITIVE, _WEEKDAYS, _WEEKDAYS_SHORT, _readiness_pill
+from services.workout_steps import spec_from_plan, workout_steps
 
 _PLAN_KIND_LABELS = {
     "easy": "Bieg łatwy",
@@ -85,6 +86,8 @@ def _plan_view(plan, *, today, availability=None, readiness_by_date=None, previo
         slot = (availability or {}).get(day_key) or {}
         day_date = workout.get("date")
         day_text = str(day_date) if day_date else ""
+        past = bool(day_text) and day_text < today_text
+        uploaded = bool(workout.get("garmin_upload"))
         readiness = _readiness_pill(readiness_days.get(day_date))
         if readiness is not None:
             measured_days += 1
@@ -99,6 +102,7 @@ def _plan_view(plan, *, today, availability=None, readiness_by_date=None, previo
             "icon": _PLAN_KIND_ICONS.get(kind),
             "name": workout.get("name"),
             "description": workout.get("description"),
+            "steps": workout_steps(spec_from_plan(workout)) if not (is_rest or past or uploaded) else [],
             "duration_min": minutes,
             "distance_km": distance,
             "hr_zone": workout.get("hr_zone"),
@@ -107,9 +111,9 @@ def _plan_view(plan, *, today, availability=None, readiness_by_date=None, previo
             "notes": workout.get("notes"),
             "is_rest": is_rest,
             "is_today": day_text == today_text,
-            "is_past": bool(day_text) and day_text < today_text,
+            "is_past": past,
             "readiness": readiness,
-            "garmin_upload": bool(workout.get("garmin_upload")),
+            "garmin_upload": uploaded,
             "garmin_workout_id": workout.get("garmin_workout_id"),
             "available": bool(slot.get("available")),
             "min_minutes": slot.get("min_minutes"),
@@ -208,8 +212,6 @@ def _format_generated_at(value, now: datetime) -> str | None:
 
 def _plan_workout_view(plan_workout, floors=None) -> Optional[dict]:
     """Płaski widok treningu z planu AI na dziś, z krokami jak na zegarku."""
-    from services.workout_steps import spec_from_plan, workout_steps
-
     if not plan_workout:
         return None
     kind = plan_workout.get("type") or "rest"

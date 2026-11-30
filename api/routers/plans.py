@@ -25,8 +25,8 @@ from api.views.plan import _conflict_view, _format_generated_at, _archive_views,
 logger = logging.getLogger(__name__)
 
 PLAN_MESSAGES = {
-    "accepted": "Plan czeka w kolejce, np. na koniec synchronizacji z Garminem. Strona odświeży się sama.",
-    "running": "Trener układa plan {tydzien}.\nStrona odświeży się sama, gdy będzie gotowy.",
+    "accepted": "Plan czeka w kolejce.",
+    "running": "Trener układa plan {tydzien}.",
     "failed": "Nie udało się ułożyć planu. Spróbuj ponownie.",
     "succeeded": "Plan tygodnia jest ułożony.",
 }
@@ -93,11 +93,14 @@ def plan_page_context(*, today, csrf_token="", plan_data=None, availability=None
     pause_conflicts = [day for day in plan.get("days", []) if day.get("date")
                        and not day["is_rest"] and day["date"] >= today.date().isoformat()
                        and preferences.get_active_pause(day["date"])]
+    next_workout = next((day for day in plan.get("days", [])
+                         if not day["is_rest"] and not day["is_past"] and day not in pause_conflicts), None)
     return {
         "active_nav": "plan",
         "csrf_token": csrf_token,
         "plan": plan,
         "pause_conflicts": pause_conflicts,
+        "next_workout": next_workout,
         "plan_banner": banner or _EMPTY_BANNER,
         "push_banner": push_banner or _EMPTY_BANNER,
         "remove_banner": remove_banner or _EMPTY_BANNER,

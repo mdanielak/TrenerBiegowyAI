@@ -17,14 +17,13 @@
   </div>
 {% endif %}
 
-<div class="page-head spread">
+{% set unsent = plan.days|selectattr('steps')|list if plan else [] %}
+{% set syncing = sync_in_progress(request) %}
+{% set plan_busy = syncing or plan_banner.disabled or push_banner.disabled %}
+<div class="page-head spread plan-page-head">
   <div>
     <h1>Plan treningowy</h1>
     <p class="page-sub">{{ format_date(week_start) }} – {{ format_date(week_end) }}</p>
-    {% if week_stage %}
-      <p class="stage-line"><span class="stage-label">Ten tydzień to:</span> {{ stage_badge(week_stage.key, 22) }}</p>
-      {% if week_stage.reason %}<p class="mid stage-reason">{{ week_stage.reason }}</p>{% endif %}
-    {% endif %}
     <div class="week-nav page-nav">
       <a class="btn btn-secondary" href="/plan?week={{ prev_week }}">Poprzedni tydzień</a>
       {% if week_start != current_week %}
@@ -32,22 +31,27 @@
       {% endif %}
       <a class="btn btn-secondary" href="/plan?week={{ next_week }}">Następny tydzień</a>
     </div>
+    {% if week_stage %}
+      <div class="plan-stage" role="group" aria-label="Decyzja tygodnia">
+        {{ stage_badge(week_stage.key, 20) }}
+        {% if week_stage.reason %}<p class="mid stage-reason">{{ week_stage.reason }}</p>{% endif %}
+      </div>
+    {% endif %}
   </div>
-  <div class="week-nav">
+  <div class="week-nav plan-actions">
     <form method="post" action="/actions/plan">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="week_start" value="{{ week_start }}">
-      {% set syncing = sync_in_progress(request) %}
-      <button type="submit"{% if not ai_ready or plan_banner.disabled or syncing %} disabled{% endif %}>
-        {{ ico.calendar(18) }}<span>Ułóż plan</span>
+      <button type="submit"{% if plan %} class="btn-secondary"{% endif %} data-busy-label="Uruchamiam plan…"{% if not ai_ready or plan_busy %} disabled{% endif %}>
+        {{ ico.calendar(18) }}<span>{{ 'Ułóż ponownie' if plan else 'Ułóż plan' }}</span>
       </button>
-      {% if syncing %}<p class="mid" data-reload-when-done>Trwa synchronizacja z Garminem — plan ułożysz zaraz po niej, na najświeższych danych.</p>{% endif %}
+      {% if syncing %}<p class="tile-foot">Plan ułożysz po synchronizacji.</p>{% endif %}
     </form>
-    {% if plan %}
+    {% if unsent %}
       <form method="post" action="/actions/plan/push">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="week_start" value="{{ week_start }}">
-        <button type="submit" class="btn-secondary">
+        <button type="submit" data-busy-label="Uruchamiam wysyłkę…"{% if plan_busy %} disabled{% endif %}>
           {{ ico.watch(18) }}<span>Wyślij do Garmina</span>
         </button>
       </form>
@@ -133,46 +137,48 @@
   {% endif %}
 
   {% if plan_banner.message %}
-    {% set unsent = (plan.days|rejectattr('is_rest')|rejectattr('garmin_upload')|list) if plan else [] %}
-    <div class="banner info"{% if plan_banner.refresh %} data-reload-when-done{% endif %}>
+    <div class="banner {{ plan_banner.tone|default('info') }}"{% if plan_banner.refresh %} data-reload-when-done{% endif %}>
       {{ ico.info() }}
       <div class="banner-body">
-        <p class="banner-title">{{ plan_banner.message }}</p>
-        {% if plan_banner.progress %}{% set progress = plan_banner.progress %}
-          <div class="sync-progress">
-            <progress max="100" value="{{ progress.percent }}" aria-label="Postęp układania planu">{{ progress.percent }}%</progress>
-            <p class="mid">Trwa <span data-elapsed="{{ progress.elapsed_seconds }}">{{ progress.elapsed }}</span> · zwykle około {{ progress.expected }}</p>
+        <p class="banner-title" role="{{ 'alert' if plan_banner.tone == 'bad' else 'status' }}">{{ plan_banner.message }}</p>
+        {% if plan_banner.refresh %}{% set progress = plan_banner.progress %}
+          <div class="sync-progress" data-progress-key="plan">
+            <progress aria-label="Postęp układania planu"></progress>
+            {% if progress %}<p class="mid">Trwa <span data-elapsed="{{ progress.elapsed_seconds }}">{{ progress.elapsed }}</span> · zwykle około {{ progress.expected }}</p>{% endif %}
           </div>
         {% endif %}
-        {% if plan_banner.done and unsent and request.query_params.get('push') != 'later' %}
+        {% if plan_banner.done and unsent and not plan_busy and request.query_params.get('push') != 'later' %}
           {# 2. Jasne pytanie o wysyłkę zaraz po ułożeniu planu. #}
           <p>Wysłać treningi na zegarek? {{ unsent|length }} {{ unsent|length|plural('trening jeszcze nie jest', 'treningi jeszcze nie są', 'treningów jeszcze nie jest') }} w Garmin Connect.</p>
           <form method="post" action="/actions/plan/push" class="row">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="week_start" value="{{ week_start }}">
-            <button type="submit">{{ ico.watch(18) }}<span>Tak, wyślij do Garmina</span></button>
+            <button type="submit" data-busy-label="Uruchamiam wysyłkę…">{{ ico.watch(18) }}<span>Tak, wyślij do Garmina</span></button>
             <a class="btn btn-secondary" href="/plan?week={{ week_start }}&amp;push=later">Nie teraz</a>
           </form>
         {% endif %}
-        {% if plan_banner.refresh %}<p><a href="{{ request.url }}">Odśwież stan planu</a> — przed odświeżeniem zapisz wpisaną wiadomość.</p>{% endif %}
+        {% if plan_banner.refresh %}<p class="tile-foot">Widok odświeży się po zakończeniu. <a href="{{ request.url }}">Sprawdź stan teraz</a></p>{% endif %}
         {% if plan_banner.details_url %}<p><a href="{{ plan_banner.details_url }}">Szczegóły</a></p>{% endif %}
       </div>
     </div>
   {% endif %}
 
   {% if push_banner and push_banner.message %}
-    <div class="banner info"{% if push_banner.refresh %} data-reload-when-done{% endif %}>
+    <div class="banner {{ push_banner.tone|default('info') }}"{% if push_banner.refresh %} data-reload-when-done{% endif %}>
       {{ ico.info() }}
       <div class="banner-body">
-        <p class="banner-title">{{ push_banner.message }}</p>
-        {% if push_banner.refresh %}<p><a href="{{ request.url }}">Odśwież stan wysyłki</a> — przed odświeżeniem zapisz wpisaną wiadomość.</p>{% endif %}
+        <p class="banner-title" role="{{ 'alert' if push_banner.tone == 'bad' else 'status' }}">{{ push_banner.message }}</p>
+        {% if push_banner.refresh %}
+          <div class="sync-progress" data-progress-key="plan-push"><progress aria-label="Wysyłanie treningów do Garmina"></progress></div>
+          <p class="tile-foot">Widok odświeży się po zakończeniu. <a href="{{ request.url }}">Sprawdź stan teraz</a></p>
+        {% endif %}
         {% if push_banner.details_url %}<p><a href="{{ push_banner.details_url }}">Szczegóły</a></p>{% endif %}
       </div>
     </div>
   {% endif %}
 
   {% if remove_banner.message %}
-    <div class="banner info"{% if remove_banner.refresh %} data-reload-when-done{% endif %}>
+    <div class="banner {{ remove_banner.tone|default('info') }}"{% if remove_banner.refresh %} data-reload-when-done{% endif %}>
       {{ ico.info() }}
       <div class="banner-body">
         <p class="banner-title">{{ remove_banner.message }}</p>
@@ -205,7 +211,7 @@
           <form method="post" action="/actions/plan" class="week-note-replan">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="week_start" value="{{ week_start }}">
-            <button type="submit" class="btn-secondary">{{ ico.calendar(18) }}<span>Ułóż plan ponownie</span></button>
+            <button type="submit" class="btn-secondary" data-busy-label="Uruchamiam plan…"{% if plan_busy %} disabled{% endif %}>{{ ico.calendar(18) }}<span>Ułóż plan ponownie</span></button>
           </form>
         {% endif %}
       </div></div>
@@ -236,18 +242,6 @@
     </section>
 
   {% else %}
-
-    <section class="card">
-      <div class="card-head">
-        <h2><img class="asset head-icon" src="/assets/07_ui_icons/tile_finish.png" width="28" height="28" alt=""><span>Cel tygodnia</span></h2>
-      </div>
-      <div class="suggestion plain week-goal">
-        <div>
-          <p class="suggestion-title">{{ plan.focus or 'Plan tygodniowy' }}</p>
-          <p class="suggestion-text">{{ plan.summary or '—' }}</p>
-        </div>
-      </div>
-    </section>
 
     <section class="card">
       <div class="card-head">
@@ -284,13 +278,15 @@
         {% set runs = load_chart.bars if load_chart and load_chart.bars|length == plan.days|length and load_chart.bars[0].actual is defined else [] %}
         {% for plan_day in plan.days %}
           {% set run = runs[loop.index0] if runs else none %}
+          {% set is_next = next_workout and plan_day.date == next_workout.date %}
           {# Pasek w kolorze strefy u góry karty: tydzień czyta się jak profil obciążenia. #}
-          <div class="day {% if plan_day.is_today %}today{% elif plan_day.is_past %}past{% endif %}{% if plan_day.is_rest %} rest-day{% elif plan_day.hr_zone %} zone-band {{ plan_day.hr_zone|lower }}{% if plan_day.kind == 'long' %} long{% endif %}{% endif %}"
+          <div class="day {% if plan_day.is_today %}today{% elif plan_day.is_past %}past{% endif %}{% if is_next %} day-next{% endif %}{% if plan_day.is_rest %} rest-day{% elif plan_day.hr_zone %} zone-band {{ plan_day.hr_zone|lower }}{% if plan_day.kind == 'long' %} long{% endif %}{% endif %}"
                role="group" aria-label="{{ plan_day.weekday|capitalize }}, {{ format_date(plan_day.date) }}">
             <div class="day-head">
               <span class="day-name">{{ plan_day.weekday_short }}</span>
               <span class="day-num">{{ plan_day.date[8:10]|int }}</span>
               {% if plan_day.is_today %}<span class="day-today-tag">dziś</span>{% endif %}
+              {% if is_next and not plan_day.is_today %}<span class="day-today-tag">Najbliższy trening</span>{% endif %}
               <span class="day-corner">
                 {% if plan_day.garmin_upload %}<span class="day-garmin" role="img" aria-label="Trening jest na zegarku Garmin" title="Na zegarku Garmin">{{ ico.watch(16) }}</span>
                 {% elif not plan_day.is_rest and not plan_day.is_past %}<span class="day-garmin is-pending" role="img" aria-label="Trening nie jest jeszcze na zegarku Garmin" title="Jeszcze nie wysłano na zegarek">{{ ico.watch(16) }}</span>{% endif %}
@@ -352,14 +348,28 @@
                     </div>
                     {% if plan_day.duration_min is not none or plan_day.distance_km is not none or plan_day.hr_zone or plan_day.hr_target or plan_day.pace_target %}
                       <dl class="workout-facts">
-                        {% if plan_day.duration_min is not none %}<div><dt>Czas</dt><dd>{{ plan_day.duration_min|num }} min</dd></div>{% endif %}
+                        {% if plan_day.duration_min is not none %}<div><dt>Czas w planie</dt><dd>{{ plan_day.duration_min|num }} min</dd></div>{% endif %}
                         {% if plan_day.distance_km is not none %}<div><dt>Dystans</dt><dd>{{ plan_day.distance_km|num }} km</dd></div>{% endif %}
                         {% if plan_day.hr_zone %}<div><dt>Strefa</dt><dd><span class="zone-chip {{ plan_day.hr_zone|lower }}">{{ plan_day.hr_zone }}</span></dd></div>{% endif %}
                         {% if plan_day.hr_target %}<div><dt>Tętno</dt><dd>{{ plan_day.hr_target }}</dd></div>{% endif %}
                         {% if plan_day.pace_target %}<div><dt>Tempo</dt><dd>{{ plan_day.pace_target }}</dd></div>{% endif %}
                       </dl>
                     {% endif %}
-                    {% if plan_day.description %}<h4>Jak to zrobić</h4><p>{{ plan_day.description }}</p>{% endif %}
+                    {% if plan_day.steps %}
+                      <h4>Przebieg na zegarku</h4>
+                      <ol>
+                        {% for step in plan_day.steps %}
+                          <li><strong>{{ step.label }}</strong> · {{ step.time }}{% if step.target %} · {{ step.target }}{% endif %}</li>
+                        {% endfor %}
+                      </ol>
+                    {% endif %}
+                    {% if plan_day.description %}
+                      {% if plan_day.steps %}
+                        <details><summary>Opis trenera z planu</summary><p>{{ plan_day.description }}</p></details>
+                      {% else %}
+                        <h4>Jak to zrobić</h4><p>{{ plan_day.description }}</p>
+                      {% endif %}
+                    {% endif %}
                     {% if plan_day.notes %}<h4>Uwagi</h4><p>{{ plan_day.notes }}</p>{% endif %}
                     {% if editable %}
                       {# Zmiana jednego treningu bez układania całego tygodnia od nowa; te same bezpieczniki co w planie. #}
@@ -414,6 +424,18 @@
       <p class="tile-foot">Gotowość zmierzona w {{ plan.measured_days }} z 7 dni.</p>
     </section>
 
+    <section class="card">
+      <div class="card-head">
+        <h2><img class="asset head-icon" src="/assets/07_ui_icons/tile_finish.png" width="28" height="28" alt=""><span>Cel tygodnia</span></h2>
+      </div>
+      <div class="suggestion plain week-goal">
+        <div>
+          <p class="suggestion-title">{{ plan.focus or 'Plan tygodniowy' }}</p>
+          <p class="suggestion-text">{{ plan.summary or '—' }}</p>
+        </div>
+      </div>
+    </section>
+
     {% if week_summary %}
     <section class="card" id="wykonanie">
       <div class="card-head">
@@ -453,7 +475,7 @@
           </div>
           <div class="sync-progress" data-review-loading role="status" hidden>
             <progress aria-label="Trener ocenia tydzień"></progress>
-            <p class="mid">Trener ocenia tydzień. To zwykle trwa kilkanaście sekund, strona się nie odświeży.</p>
+            <p class="mid">Trener ocenia tydzień. Ocena pojawi się tutaj automatycznie, zwykle po kilkunastu sekundach.</p>
           </div>
           <p class="mid review-error" data-review-error role="alert" hidden></p>
         </div>

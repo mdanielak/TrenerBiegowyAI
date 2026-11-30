@@ -2,6 +2,7 @@
 """update_release.py (używany przez update.sh): aktualizacja z paczki wydania bez ruszania danych użytkownika."""
 import importlib.util
 import shutil
+import sys
 import zipfile
 from pathlib import Path
 
@@ -55,7 +56,10 @@ def test_update_from_zip_replaces_app_files_and_keeps_user_data(tmp_path):
     assert update_release.main(["--zip", str(_package(tmp_path))], root=install) == 0
     assert (install / "app.py").read_text(encoding="utf-8") == "new"
     assert update_release.local_version(install) == "9.9.9"
-    assert (install / "update.sh").stat().st_mode & 0o111  # skrypty zostają wykonywalne
+    script = install / "update.sh"
+    assert script.is_file()
+    if sys.platform != "win32":
+        assert script.stat().st_mode & 0o111
     _assert_user_data_kept(install)
 
 

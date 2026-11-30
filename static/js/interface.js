@@ -81,25 +81,36 @@ async function reloadWhenDone() {
     const response = await fetch(location.href, {cache: 'no-store'});
     const page = new DOMParser().parseFromString(await response.text(), 'text/html');
     if (response.ok && !page.querySelector('[data-reload-when-done]')) {
+      if (document.querySelector('dialog[open]')) {
+        setTimeout(reloadWhenDone, 5000);
+        return;
+      }
       // Każde zmienione pole się liczy: data, liczba, zaznaczenie, hasło, nie tylko tekst.
       const dirty = Array.from(document.querySelectorAll('textarea, input:not([type="hidden"]):not([type="submit"])'))
         .some(field => field.value !== field.defaultValue || field.checked !== field.defaultChecked);
       if (!dirty) { location.reload(); return; }
-      const banner = document.querySelector('[data-reload-when-done]');
-      banner.removeAttribute('data-reload-when-done');
+      const banners = Array.from(document.querySelectorAll('[data-reload-when-done]'));
+      const banner = banners[0];
+      banners.forEach(item => {
+        item.removeAttribute('data-reload-when-done');
+        item.querySelector('.sync-progress')?.remove();
+        const title = item.querySelector('.banner-title, .sync-status-label');
+        if (title) title.textContent = 'Zadanie zakończone.';
+      });
       const link = document.createElement('p');
       const reloadAnchor = document.createElement('a');
       reloadAnchor.href = '';
-      reloadAnchor.textContent = 'Gotowe — odśwież stronę';
-      link.append(reloadAnchor, document.createTextNode(' (najpierw zapisz wpisany tekst).'));
+      reloadAnchor.textContent = 'Odśwież stronę po zapisaniu zmian';
+      link.append(reloadAnchor);
       (banner.querySelector('.banner-body') || banner).append(link);
       return;
     }
     // Wciąż trwa: podmień same paski postępu (synchronizacja, plan), reszta strony zostaje nietknięta.
-    const fresh = page.querySelectorAll('.sync-progress');
+    const fresh = new Map(Array.from(page.querySelectorAll('[data-progress-key]'), node => [node.dataset.progressKey, node]));
     // Bez response.ok: przy pierwszym pobieraniu strona bez danych odpowiada 404, a pasek ma iść dalej.
-    document.querySelectorAll('.sync-progress').forEach((shown, index) => {
-      if (fresh[index]) shown.replaceWith(document.importNode(fresh[index], true));
+    document.querySelectorAll('[data-progress-key]').forEach(shown => {
+      const next = fresh.get(shown.dataset.progressKey);
+      if (next && shown.innerHTML !== next.innerHTML) shown.replaceWith(document.importNode(next, true));
     });
   } catch {
     // Brak połączenia: spróbujemy ponownie za chwilę.
@@ -144,14 +155,32 @@ document.querySelectorAll('[data-countdown]').forEach(span => {
 // Keep submitter names intact for multi-action forms while preventing duplicate requests.
 document.querySelectorAll('form[method="post"]:not([data-review-form])').forEach(form => {
   let submitting = false;
+  let busyButton, busyLabel, originalLabel;
   window.addEventListener('pageshow', () => {
     submitting = false; form.removeAttribute('aria-busy');
+    if (busyButton) {
+      busyButton.removeAttribute('aria-disabled');
+      busyLabel.textContent = originalLabel;
+      busyButton = null;
+    }
     form.querySelector('[data-submit-feedback]')?.remove();
   });
   form.addEventListener('submit', event => {
     if (submitting) { event.preventDefault(); return; }
     submitting = true;
     form.setAttribute('aria-busy', 'true');
+    const submitter = event.submitter;
+    if (submitter?.dataset.busyLabel) {
+      const label = submitter.querySelector('span');
+      if (label) {
+        busyButton = submitter;
+        busyLabel = label;
+        originalLabel = busyLabel.textContent;
+        busyButton.setAttribute('aria-disabled', 'true');
+        busyLabel.textContent = busyButton.dataset.busyLabel;
+        return;
+      }
+    }
     const customProgressId = form.dataset.testProgress;
     if (customProgressId && event.submitter?.getAttribute('formaction') === '/settings/ai/test') {
       const progress = document.getElementById(customProgressId);

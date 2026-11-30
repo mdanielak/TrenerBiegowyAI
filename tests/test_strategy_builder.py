@@ -62,6 +62,44 @@ def test_saving_keeps_the_previous_strategy_as_a_copy(tmp_path):
     assert (tmp_path / "strategia-poprzednia-20261111-093000.md").read_text(encoding="utf-8") == "moja ręczna strategia"
 
 
+def test_failed_strategy_replacement_keeps_the_active_markdown(tmp_path, monkeypatch):
+    from services import strategy
+
+    path = tmp_path / "strategia.md"
+    path.write_text("moja ręczna strategia", encoding="utf-8")
+    write = strategy.write_atomic
+
+    def fail_on_active_file(target, text):
+        if target == path:
+            raise OSError("Nieudany zapis")
+        write(target, text)
+
+    monkeypatch.setattr(strategy, "write_atomic", fail_on_active_file)
+    with pytest.raises(OSError, match="Nieudany zapis"):
+        save_strategy("nowa", path=path)
+
+    assert path.read_text(encoding="utf-8") == "moja ręczna strategia"
+
+
+def test_plan_prompt_uses_the_same_strategy_even_if_the_file_changes(tmp_path, monkeypatch):
+    from ai.plan_generation import generate_week_plan
+    from services.plan import build_plan_context
+    from tests.test_ai_plan_generation import _Provider
+
+    text, structured = build_strategy(profile=PROFILE, activities=_runs(), today=TODAY)
+    path = save_strategy(text, path=tmp_path / "strategia.md", structured=structured)
+    monkeypatch.setattr("services.strategy.STRATEGY_PATH", path)
+    context = build_plan_context(snapshot_data={}, profile=PROFILE, preferences={},
+                                 today=datetime(2026, 11, 11))
+
+    path.write_text("# Ręczna zmiana po odczycie", encoding="utf-8")
+    provider = _Provider()
+    generate_week_plan(provider, context)
+
+    assert structured.title in provider.args[0]
+    assert "Ręczna zmiana po odczycie" not in provider.args[0]
+
+
 @pytest.mark.usefixtures("testclient_sockets")
 def test_goal_page_builds_the_strategy_only_with_a_valid_form(tmp_path, monkeypatch):
     path = tmp_path / "strategia.md"

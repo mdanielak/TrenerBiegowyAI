@@ -3,9 +3,11 @@
 
 Źródłem jest ``spec`` z rejestru Garmina (argumenty buildera z
 ``trainer/garmin_workouts.py``) albo trening z planu AI przełożony przez
-``services.plan.plan_workout_to_garmin`` na tę samą postać.
+``services.workout_structure.plan_workout_to_garmin`` na tę samą postać.
 """
 from __future__ import annotations
+
+from services.workout_structure import estimate_interval_seconds, hr_band, plan_workout_to_garmin
 
 
 def _minutes(value) -> str:
@@ -45,8 +47,6 @@ def _pace(faster, slower) -> str:
 
 
 def _zone(zone, floors) -> str:
-    from services.plan import hr_band
-
     if zone is None:
         return ""
     band = hr_band(zone, floors or {})
@@ -55,25 +55,23 @@ def _zone(zone, floors) -> str:
 
 def spec_from_plan(workout) -> dict | None:
     """Trening z planu AI w postaci ``spec`` z rejestru (te same nazwy pól)."""
-    from services.plan import plan_workout_to_garmin
-
     mapped = plan_workout_to_garmin(workout)
     if mapped is None:
         return None
     kind, args = mapped
+    phases = {key: args[key] for key in ("warmup_min", "cooldown_min", "phase_paces") if key in args}
     if kind == "hr_zone_run":
         return {"kind": "hr_zone_run", "duration_min": args["minutes"], "zone_number": args["zone_number"],
-                "warmup_min": args.get("warmup_min", 6), "warmup_pace_faster": args.get("warmup_pace_faster"),
-                "warmup_pace_slower": args.get("warmup_pace_slower")}
+                **phases}
     if kind == "tempo":
         return {"kind": "tempo_run", "tempo_min": args["minutes"], "pace_faster": args["pace_from"],
                 "pace_slower": args["pace_to"], "zone_number": args.get("zone_number"),
-                "warmup_min": 10, "cooldown_min": 10}
+                **phases}
     if kind == "intervals":
         return {"kind": "threshold_intervals", "num_intervals": args.get("repeats"), "work_sec": args.get("work_seconds"),
                 "work_m": args.get("work_meters"), "rest_sec": args.get("rest_seconds"),
                 "pace_faster": args["pace_from"], "pace_slower": args["pace_to"],
-                "zone_number": args.get("zone_number"), "warmup_min": 10, "cooldown_min": 10}
+                "zone_number": args.get("zone_number"), **phases}
     if kind == "run_walk":
         return {"kind": "run_walk", "repeats": args.get("repeats"), "run_sec": args.get("run_seconds"),
                 "walk_sec": args.get("walk_seconds"), "warmup_min": args.get("warmup_min", 5),
@@ -98,19 +96,26 @@ def workout_steps(spec, floors=None) -> list[dict]:
     def repeated(count, seconds):
         return _number(count) * _number(seconds) / 60 if _number(count) and _number(seconds) else None
 
+    def running_phase(phase, label, fallback):
+        minutes = _number(spec.get(f"{phase}_min"))
+        if minutes:
+            pace = (spec.get("phase_paces") or {}).get(phase, ())
+            target = _pace(*pace) if pace else ""
+            add(phase, label, _minutes(minutes), target or fallback, minutes)
+
     if kind in ("easy_run", "long_run"):
         add("main", "Bieg spokojny" if kind == "easy_run" else "Długi bieg", _minutes(spec.get("duration_min")),
             "swobodnie, rozmowa bez zadyszki", spec.get("duration_min"))
     elif kind == "hr_zone_run":
         warmup = int(spec.get("warmup_min") or 0)
-        if warmup:
-            add("warmup", "Rozgrzewka", _minutes(warmup),
-                " · ".join(filter(None, [_pace(spec.get("warmup_pace_faster"), spec.get("warmup_pace_slower")),
-                                         "bez alarmu tętna"])), warmup)
-        main = max(0, int(spec.get("duration_min") or 0) - warmup)
+        cooldown = int(spec.get("cooldown_min") or 0)
+        warmup_pace = _pace(spec.get("warmup_pace_faster"), spec.get("warmup_pace_slower"))
+        running_phase("warmup", "Rozgrzewka", " · ".join(filter(None, [warmup_pace, "bez alarmu tętna"])))
+        main = max(0, int(spec.get("duration_min") or 0) - warmup - cooldown)
         add("main", "Bieg w strefie", _minutes(main),
             " · ".join(filter(None, [_zone(spec.get("zone_number"), floors),
                                      "zegarek ostrzeże po przekroczeniu"])), main, _zone_number(spec.get("zone_number")))
+        running_phase("cooldown", "Schłodzenie", "spokojny trucht")
     elif kind == "easy_run_zoned":
         if spec.get("warmup_km"):
             add("warmup", "Rozgrzewka", f"{spec['warmup_km']} km",
@@ -127,32 +132,28 @@ def workout_steps(spec, floors=None) -> list[dict]:
         if spec.get("cooldown_min"):
             add("cooldown", "Schłodzenie", _minutes(spec["cooldown_min"]), "trucht", spec["cooldown_min"])
     elif kind == "tempo_run":
-        if spec.get("warmup_min"):
-            add("warmup", "Rozgrzewka", _minutes(spec["warmup_min"]), "spokojny trucht", spec["warmup_min"])
+        running_phase("warmup", "Rozgrzewka", "spokojny trucht")
         add("work", "Tempo", _minutes(spec.get("tempo_min")),
             _pace(spec.get("pace_faster"), spec.get("pace_slower")) or _zone(spec.get("zone_number"), floors),
             spec.get("tempo_min"), _zone_number(spec.get("zone_number")))
-        if spec.get("cooldown_min"):
-            add("cooldown", "Schłodzenie", _minutes(spec["cooldown_min"]), "spokojny trucht", spec["cooldown_min"])
+        running_phase("cooldown", "Schłodzenie", "spokojny trucht")
     elif kind == "threshold_intervals":
-        if spec.get("warmup_min"):
-            add("warmup", "Rozgrzewka", _minutes(spec["warmup_min"]), "spokojny trucht", spec["warmup_min"])
+        running_phase("warmup", "Rozgrzewka", "spokojny trucht")
         work_m = spec.get("work_m")
         if work_m:
             dist_label = f"{int(work_m) // 1000} km" if int(work_m) % 1000 == 0 else f"{int(work_m)} m"
             work_label = f"{spec.get('num_intervals')} × {dist_label}"
-            work_minutes = repeated(spec.get("num_intervals"), round(_number(work_m) * 0.3))
+            work_minutes = repeated(spec.get("num_intervals"), estimate_interval_seconds(_number(work_m), spec.get("pace_slower")))
         else:
             work_label = f"{spec.get('num_intervals')} × {_seconds(spec.get('work_sec'))}"
             work_minutes = repeated(spec.get("num_intervals"), spec.get("work_sec"))
         add("work", "Odcinki", work_label,
             _pace(spec.get("pace_faster"), spec.get("pace_slower")) or _zone(spec.get("zone_number"), floors),
             work_minutes, _zone_number(spec.get("zone_number")))
-        if spec.get("rest_sec"):
+        if spec.get("rest_sec") and _number(spec.get("num_intervals")) > 1:
             add("rest", "Przerwy między odcinkami", _seconds(spec["rest_sec"]), "trucht",
-                repeated(max(_number(spec.get("num_intervals")) - 1, 1), spec["rest_sec"]))
-        if spec.get("cooldown_min"):
-            add("cooldown", "Schłodzenie", _minutes(spec["cooldown_min"]), "spokojny trucht", spec["cooldown_min"])
+                repeated(max(_number(spec.get("num_intervals")) - 1, 0), spec["rest_sec"]))
+        running_phase("cooldown", "Schłodzenie", "spokojny trucht")
     elif kind == "run_walk":
         warmup = _number(spec.get("warmup_min"))
         if warmup:

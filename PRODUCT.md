@@ -23,7 +23,7 @@ Lokalny trener biegowy łączący dane Garmin, ocenę gotowości, plan tygodniow
 ## Operating Context
 
 - Aplikacja działa na komputerze użytkownika i jest obsługiwana przez przeglądarkę; serwer nasłuchuje lokalnie.
-- Głównym urządzeniem jest komputer i to pod niego interfejs jest dopracowywany. Widok na telefonie ma działać, ale jego dopracowanie jest zaplanowane na później (`docs/ui-mobile-todo.md`).
+- Interfejs projektujemy, dopracowujemy i oceniamy w przeglądarce na komputerze. Widoki mobilne są poza zakresem prac UI/UX.
 - Instalacja przez `install.bat`, uruchamianie przez `start.bat`, aktualizacja do najnowszego wydania z GitHuba przez `update.bat` z zachowaniem danych.
 - Typowa droga to połączenie konta Garmin, pobranie danych, ustalenie celu i dostępności, a następnie regularne sprawdzanie gotowości i planu.
 - Dane, profil, dziennik i plany są przechowywane lokalnie. Strategia długoterminowa może pochodzić z pliku przygotowanego przez użytkownika.

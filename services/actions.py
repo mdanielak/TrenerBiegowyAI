@@ -514,7 +514,7 @@ _LONGEST_RUN_MIN = 240
 
 def _fit_day_window(workout, availability) -> None:
     """Po przeniesieniu: okno dostępności nowego dnia tylko skraca trening, nigdy go nie wydłuża."""
-    from services.plan import _append_note, _fit_intervals_to_duration
+    from services.workout_structure import _append_note, fit_workout_structure
 
     limit = int((availability.get(workout.get("day")) or {}).get("max_minutes") or 0)
     minutes = workout.get("duration_min")
@@ -525,7 +525,7 @@ def _fit_day_window(workout, availability) -> None:
     workout["name"] = str(workout.get("name") or "").replace(f"{minutes} min", f"{limit} min")
     workout["duration_min"] = limit
     workout["notes"] = _append_note(workout.get("notes"), f"Skrócono do {limit} min (limit dostępności w tym dniu).")
-    _fit_intervals_to_duration(workout)
+    fit_workout_structure(workout, apply_dose=False)
 
 
 def edit_plan_workout(*, week_start, day, action, target=None, minutes_new=None, workout_deleter=None,

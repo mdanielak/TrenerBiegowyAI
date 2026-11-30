@@ -35,6 +35,7 @@ from services.runner_level import current_runner  # noqa: E402
 from services.stats import build_stats_report  # noqa: E402
 from services.strategy import parse_strategy  # noqa: E402
 from services.today import build_today_report  # noqa: E402
+from services.workout_steps import spec_from_plan  # noqa: E402
 
 PORT = 8020
 FLOORS = {"z1": 98, "z2": 120, "z3": 138, "z4": 156, "z5": 172}
@@ -112,7 +113,7 @@ def _demo_plan(today):
          "duration_min": None, "distance_km": None, "hr_zone": None, "pace_target": None},
         {"day": "thu", "date": (monday + timedelta(days=3)).isoformat(), "type": "tempo", "name": "Bieg progowy 35 min",
          "duration_min": 35, "distance_km": 6.4, "hr_zone": "Z4", "pace_target": "5:15–5:25 /km",
-         "description": "10 min rozgrzewki, 15 min w tempie progowym, 10 min schłodzenia.", "garmin_upload": False},
+         "description": "Po rozgrzewce biegnij 25 min w tempie progowym, następnie spokojny trucht.", "garmin_upload": False},
         {"day": "fri", "date": (monday + timedelta(days=4)).isoformat(), "type": "easy", "name": "Spokojny bieg 35 min – Z2",
          "duration_min": 35, "distance_km": 5.5, "hr_zone": "Z2", "hr_target": "120–137 bpm",
          "description": "Luźne wybieganie regeneracyjne.", "garmin_upload": True, "garmin_workout_id": 102},
@@ -202,14 +203,7 @@ def build_demo_app():
         "workout_id": 1,
         "date": today.isoformat(),
         "name": "Łatwy 45 min – Z2",
-        "spec": {
-            "kind": "hr_zone_run",
-            "duration_min": 45,
-            "zone_number": 2,
-            "warmup_min": 6,
-            "warmup_pace_faster": "6:50",
-            "warmup_pace_slower": "8:00",
-        },
+        "spec": spec_from_plan({"type": "easy", "duration_min": 45, "hr_zone": "Z2"}),
     }
 
     def report():

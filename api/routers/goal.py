@@ -12,7 +12,8 @@ from fastapi.templating import Jinja2Templates
 
 from api.views.goal import _goal_view
 from services.goal import GoalReport
-from services.strategy_builder import build_strategy as compose_strategy, save_strategy
+from services.strategy import save_strategy
+from services.strategy_builder import build_strategy as compose_strategy
 
 _ERRORS = {
     # Brak strategii to zwykły stan (strategia jest opcjonalna), a nie błąd strony.

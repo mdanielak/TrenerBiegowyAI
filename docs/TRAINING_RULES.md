@@ -15,7 +15,7 @@ Własne, prywatne zasady dla trenera można dopisać w `local/moje-zasady-trener
 ## Intensywność i struktura
 
 - Aktualne strefy, częstotliwość treningów i cel pobieraj z prywatnego profilu runtime `local/profile.json`. Nie używaj historycznych pól `hrz_*` jako aktualnych stref.
-- Biegi łatwe, regeneracyjne i długie prowadź przede wszystkim według tętna. Każdy bieg Z2 zaczyna się 5–6 minutami spokojnej rozgrzewki bez alarmu HR, potem stosuj alarm strefy.
+- Biegi łatwe, regeneracyjne i długie prowadź według tętna w części głównej. W planie rozgrzewka trwa do 5 minut w tempie 6:45–7:45 min/km, a schłodzenie do 5 minut w tempie 6:15–7:45 min/km. W marszobiegu oba kroki są marszem we własnym tempie.
 - Tempo jest wskazówką pomocniczą; warunki, zmęczenie i tętno mogą uzasadniać jego korektę.
 - Główny akcent tygodniowo to maksimum; ile mocnych treningów się mieści, zależy od profilu (punkt niżej). Liczba biegów w tygodniu ma respektować profil i strategię, a nie stałą z góry ustaloną wartość.
 - Liczba mocnych treningów w tygodniu (0, 1 albo 2) pochodzi z profilu biegacza, a początkujący nie dostaje żadnego. Podaje ją aplikacja — nie zakładaj jej z góry i nie podawaj własnej.

@@ -382,6 +382,33 @@ def test_quality_sessions_without_pace_target_a_heart_rate_zone(monkeypatch):
     assert sent[0][1]["zone_number"] == 4
 
 
+@pytest.mark.parametrize("kind", ["easy", "tempo", "intervals"])
+def test_plan_sends_five_minute_warmup_and_cooldown_with_pace_ranges(kind, monkeypatch):
+    from services.plan import plan_workout_to_garmin
+    from services.workout_steps import spec_from_plan, workout_steps
+    from trainer.garmin_workouts import build_workout
+
+    workout = {"type": kind, "duration_min": 40, "hr_zone": "Z4", "date": "2026-11-30",
+               "repetitions": 3, "work_seconds": 480, "rest_seconds": 180}
+    gw = GarminWorkout()
+    sent = []
+    monkeypatch.setattr(gw, "_upload_and_schedule",
+                        lambda name, total, steps, date_str, spec: sent.append((steps, total)) or 1)
+    garmin_kind, args = plan_workout_to_garmin(workout)
+    build_workout(gw, garmin_kind, "Plan", **args)
+
+    steps, total = sent[0]
+    assert total == 40 * 60
+    for step, faster in ((steps[0], "6:45"), (steps[-1], "6:15")):
+        assert step.endConditionValue == 300
+        assert step.targetType["workoutTargetTypeKey"] == "pace.zone"
+        assert step.targetValueOne == GarminWorkout._pace_to_ms(faster)
+        assert step.targetValueTwo == GarminWorkout._pace_to_ms("7:45")
+    preview = workout_steps(spec_from_plan(workout))
+    assert "6:45–7:45" in preview[0]["target"]
+    assert "6:15–7:45" in preview[-1]["target"]
+
+
 def test_distance_intervals_run_walk_and_unpaced_strides(monkeypatch):
     gw = GarminWorkout()
     sent = []

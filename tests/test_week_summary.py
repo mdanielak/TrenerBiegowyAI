@@ -55,6 +55,19 @@ def test_a_workout_done_today_is_counted_but_one_not_done_yet_is_not_missed():
     assert not_yet["due"] == 3 and "niedziela — Długi bieg 90 min" not in not_yet["missed"]
 
 
+def test_missing_duration_counts_as_done_without_counting_as_shortened():
+    from services.runner_profile import build_runner_profile
+
+    day = date(2026, 10, 2)
+    runs = [dict(RUNS[0], duration_min=32), dict(RUNS[1], duration_min=None)]
+    summary = build_week_summary(PLAN, runs, today=day)
+    runner = build_runner_profile(activities=runs, profile={}, previous_plan=PLAN, today=day)
+
+    assert (summary["due"], summary["done"], summary["done_min"]) == (3, 2, 32)
+    assert summary["shortened"] == runner["shortened"] == 0
+    assert runner["adherence"] == summary["done"] / summary["due"]
+
+
 def test_every_step_has_a_proposal_label_and_a_reason():
     from services.week_summary import _PROPOSALS
     assert set(_PROPOSALS) == {"regeneracja", "odpusc", "utrzymaj", "doloz", "odbuduj"}
@@ -79,3 +92,28 @@ def test_summarize_week_uses_next_monday_for_taper_proposal():
                                      lambda: {"running_since": "over24", "target_distance": "marathon", "target_date": race})
     assert runner["decision_cause"] == "taper" and runner["taper_percent"] == 70
     assert summary["proposal"]["key"] == "odpusc"
+
+
+def test_proposal_and_plan_use_the_same_strategy_phase_and_week_note(monkeypatch):
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from services.plan import build_plan_context
+    from services.week_summary import summarize_week
+
+    friday = datetime(2026, 10, 2, 18)
+    monday = datetime(2026, 10, 5)
+    monkeypatch.setattr("services.plan.load_week_plan", lambda day: PLAN)
+    monkeypatch.setattr("services.ai_notes.note_for_week", lambda day: "Dłuższy bieg")
+    phase = SimpleNamespace(km=(18, 22), name="Budowa")
+    monkeypatch.setattr("services.strategy.load_strategy_document",
+                        lambda: SimpleNamespace(strategy=SimpleNamespace(phase_for=lambda day: phase), text="Strategia"))
+    profile = {"running_since": "over24"}
+    data = {"activities": [dict(run, pace="6:00", avg_hr=135, max_hr=150) for run in RUNS]}
+
+    context = build_plan_context(snapshot_data=data, profile=profile, preferences={}, today=friday, week_start=monday)
+    summary, runner = summarize_week(PLAN, data, friday, lambda: profile)
+
+    assert runner["user_request"] is True
+    assert runner["week_cap_min"] == context["runner"]["week_cap_min"]
+    assert summary["proposal"]["key"] == context["runner"]["decision"]

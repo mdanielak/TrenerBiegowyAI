@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from services.activity_matching import find_activity_for_workout
-from services.week_decision import decision_reason
+from services.plan_execution import evaluate_plan_execution
+from services.week_decision import decision_reason, prepare_week_decision
 
 _WEEKDAYS = ("poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela")
 _PROPOSALS = {
@@ -34,30 +34,14 @@ def build_week_summary(plan, activities, *, today: date, runner=None) -> dict | 
     except ValueError:
         return None
     activities = [a for a in activities or [] if isinstance(a, dict)]
-    # Dzisiejszy trening liczy się tylko wtedy, gdy już jest zrobiony; do końca dnia nie jest „opuszczony”.
-    due = [w for w in plan.get("workouts") or []
-           if isinstance(w, dict) and w.get("type") != "rest"
-           and (str(w.get("date") or "") < today.isoformat()
-                or (str(w.get("date") or "") == today.isoformat()
-                    and find_activity_for_workout(workout=w, activities=activities)[0] is not None))]
-    if not due:
+    execution = evaluate_plan_execution(plan, activities, today=today)
+    if not execution.due:
         return None
 
-    done = shortened = 0
-    planned_min = done_min = 0.0
-    missed = []
-    for workout in due:
-        planned_min += _minutes(workout.get("duration_min"))
-        activity, _ = find_activity_for_workout(workout=workout, activities=activities)
-        if activity is None:
-            day = date.fromisoformat(workout["date"])
-            missed.append(f"{_WEEKDAYS[day.weekday()]} — {workout.get('name') or 'trening'}")
-            continue
-        done += 1
-        actual = _minutes(activity.get("duration_min"))
-        done_min += actual
-        if workout.get("duration_min") and actual < 0.8 * _minutes(workout.get("duration_min")):
-            shortened += 1
+    missed = [
+        f"{_WEEKDAYS[date.fromisoformat(workout['date']).weekday()]} — {workout.get('name') or 'trening'}"
+        for workout in execution.missed
+    ]
 
     sunday = monday + timedelta(days=6)
     week_runs = [a for a in activities if str(a.get("type") or "").startswith("running")
@@ -69,12 +53,12 @@ def build_week_summary(plan, activities, *, today: date, runner=None) -> dict | 
                     "reason": decision_reason(runner)}
     return {
         "over": over,
-        "due": len(due),
-        "done": done,
-        "shortened": shortened,
+        "due": execution.due,
+        "done": execution.done,
+        "shortened": execution.shortened,
         "missed": missed,
-        "planned_min": round(planned_min),
-        "done_min": round(done_min),
+        "planned_min": round(execution.planned_minutes),
+        "done_min": round(execution.done_minutes),
         "km": round(sum(_minutes(a.get("distance_km")) for a in week_runs), 1),
         "runs": len(week_runs),
         "proposal": proposal,
@@ -93,17 +77,15 @@ def summarize_week(stored, data, today, profile_provider) -> tuple[dict | None, 
         return None, None
     runner = None
     try:
-        from ai.context import build_training_context
+        from services.journal import summary_for_ai
         from services.plan import _plan_trends
-        from services.runner_profile import build_runner_profile
 
-        training = build_training_context(data, plan=None, today=today)
-        next_monday = today.date() - timedelta(days=today.date().weekday()) + timedelta(days=7)
-        runner = build_runner_profile(
-            activities=data.get("activities"), profile=profile_provider(), today=today.date(),
-            rhr_trend=((_plan_trends(data, today.date()) or {}).get("metrics") or {}).get("rhr"),
-            previous_plan=stored, pain=bool((training.get("journal") or {}).get("pain_days")),
-            hrv=data.get("hrv"), plan_monday=next_monday)
+        day = today.date()
+        next_monday = day + timedelta(days=7 - day.weekday())
+        runner, _, _ = prepare_week_decision(
+            data=data, profile=profile_provider(), today=day, monday=next_monday, previous_plan=stored,
+            journal=summary_for_ai(today=day), trends=_plan_trends(data, day),
+        )
     except Exception:  # noqa: BLE001 - bez propozycji strona planu nadal pokazuje liczby
         logging.getLogger(__name__).warning("Could not build the weekly proposal")
     try:

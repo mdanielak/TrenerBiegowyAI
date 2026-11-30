@@ -11,10 +11,11 @@ import re
 from datetime import date, timedelta
 
 from services.activity_matching import find_activity_for_workout
+from services.plan_execution import evaluate_plan_execution
 from services.training_specs import is_long_race
 from services.week_decision import (
     FATIGUE_CAUSES, LIGHT_DECISIONS, WEEK_LIMIT, _hrv_low, _race_days, cause_label, decide_week,
-    decision_reason, earlier_week, easy_run_limit, long_run_limit, week_cap, week_reference,
+    decision_reason, earlier_week, run_duration_limits, week_cap, week_reference,
 )
 
 # Odpowiedź z kreatora → przybliżony staż w miesiącach.
@@ -111,31 +112,6 @@ def _planned_easy_runs(previous_plan, activities) -> list:
             if activity is not None and activity not in runs:
                 runs.append(activity)
     return runs
-
-
-def _adherence(previous_plan, activities, today: date):
-    """Ile treningów z poprzedniego tygodnia wykonano i ile z nich było wyraźnie krótszych.
-
-    Liczą się dni, które już minęły, i dzisiejszy trening, jeśli jest już zrobiony: plan na przyszły tydzień układany w niedzielę ocenia
-    bieżący tydzień bez dni, które dopiero nadejdą.
-    """
-    planned = [w for w in (previous_plan or {}).get("workouts") or []
-               if isinstance(w, dict) and w.get("type") != "rest"
-               and (str(w.get("date") or "") < today.isoformat()
-                    or (str(w.get("date") or "") == today.isoformat()
-                        and find_activity_for_workout(workout=w, activities=activities)[0] is not None))]
-    if not planned:
-        return None, 0, 0
-    done = shortened = 0
-    for workout in planned:
-        activity, _ = find_activity_for_workout(workout=workout, activities=activities)
-        if activity is None:
-            continue
-        done += 1
-        planned_min, actual = _number(workout.get("duration_min")), _number(activity.get("duration_min"))
-        if planned_min and actual is not None and actual < 0.8 * planned_min:
-            shortened += 1
-    return done / len(planned), done, shortened
 
 
 def _frequency(text) -> int | None:
@@ -427,7 +403,8 @@ def build_runner_profile(*, activities, profile, today: date, rhr_trend=None, pr
     rhr_normal = _number((rhr_trend or {}).get("average"))
     rhr_up = round(rhr_recent - rhr_normal) if rhr_recent is not None and rhr_normal is not None else None
 
-    adherence, done, shortened = _adherence(previous_plan, activities, today)
+    execution = evaluate_plan_execution(previous_plan, activities, today=today)
+    adherence, done, shortened = execution.adherence, execution.done, execution.shortened
     returning = _returning(run_days, today)
     # Opuszczone treningi same w sobie nie są zmęczeniem (wyjazd, praca): lżejszy tydzień dopiero wtedy,
     # gdy także wykonane treningi wychodziły wyraźnie krótsze.
@@ -546,7 +523,7 @@ def quality_sessions_limit(runner: dict, configured=None) -> int:
     return wanted
 
 
-def profile_lines(runner: dict, *, weekly: bool = True) -> list[str]:
+def profile_lines(runner: dict, *, weekly: bool = True, duration_limits=None) -> list[str]:
     """Sekcja PROFIL BIEGACZA w wiadomości do AI; ``weekly`` dodaje decyzję i limity tygodnia (tylko plan)."""
     def value(number, unit=""):
         return "brak" if number is None else f"{str(number).replace('.', ',')}{unit}"
@@ -597,9 +574,9 @@ def profile_lines(runner: dict, *, weekly: bool = True) -> list[str]:
     lines.append(f"- DECYZJA TYGODNIA: {cause_label(runner)}")
     lines.append(f"- powód decyzji (napisz go biegaczowi jednym zdaniem w `summary`): {decision_reason(runner)}")
     limits = []
-    if runner["longest_min"]:
-        limits.append(f"długi bieg najwyżej {long_run_limit(runner, runner['longest_min'])} min, "
-                      f"bieg łatwy i akcent najwyżej {easy_run_limit(runner, runner['longest_min'])} min")
+    duration_limits = duration_limits or run_duration_limits(runner)
+    if duration_limits:
+        limits.append(duration_limits.describe())
     quality_names = {"tempo": "bieg tempowy", "threshold": "bieg progowy", "intervals": "odcinki"}
     if runner.get("last_quality_kinds") and runner.get("decision") in ("doloz", "odbuduj"):
         names = ", ".join(runner.get("last_quality") or [quality_names[k] for k in runner["last_quality_kinds"]])

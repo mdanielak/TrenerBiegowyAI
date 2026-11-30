@@ -7,12 +7,16 @@ czego nie da się odczytać, tego nie ma (None), a brak pliku nie jest błędem.
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import asdict, dataclass
-from datetime import date
+from datetime import date, datetime
+from hashlib import sha256
 from pathlib import Path
+from threading import Lock
 
 from trainer.config import PROJECT_ROOT
+from trainer.files import write_atomic
 
 # Własna strategia zostaje na komputerze (git jej nie śledzi); do repozytorium trafia tylko przykład.
 # Przykład nigdy nie zastępuje własnej strategii: plan AI układany na cudzych celach byłby mylący.
@@ -26,6 +30,7 @@ def strategy_path(long_term: Path) -> Path:
 
 STRATEGY_PATH = strategy_path(_LONG_TERM)
 STRATEGY_EXAMPLE_PATH = _LONG_TERM / "przyklad-strategii.md"
+_SAVE_LOCK = Lock()
 
 _DATE_RANGE = re.compile(
     r"(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?\s*[—–-]+\s*(\d{1,2})\.(\d{1,2})\.(\d{4})")
@@ -58,6 +63,12 @@ class Strategy:
 
     def phase_for(self, day: date) -> Phase | None:
         return next((phase for phase in self.phases if phase.start <= day <= phase.end), None)
+
+
+@dataclass(frozen=True)
+class StrategyDocument:
+    text: str
+    strategy: Strategy | None
 
 
 def _range(match) -> tuple[int, int] | None:
@@ -98,7 +109,10 @@ def parse_strategy(text: str) -> Strategy:
         if not line.strip().startswith("|"):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        phase = _parse_phase(cells)
+        try:
+            phase = _parse_phase(cells)
+        except ValueError:
+            continue
         if phase is not None:
             phases.append(phase)
 
@@ -122,8 +136,11 @@ def structured_path(path: Path) -> Path:
     return path.with_suffix(".json")
 
 
-def strategy_to_json(strategy: Strategy) -> str:
-    return json.dumps(asdict(strategy), ensure_ascii=False, indent=2, default=str) + "\n"
+def strategy_to_json(strategy: Strategy, *, markdown_hash=None) -> str:
+    data = asdict(strategy)
+    if markdown_hash is not None:
+        data["markdown_sha256"] = markdown_hash
+    return json.dumps(data, ensure_ascii=False, indent=2, default=str) + "\n"
 
 
 def _pair(value) -> tuple[int, int] | None:
@@ -132,7 +149,10 @@ def _pair(value) -> tuple[int, int] | None:
 
 def strategy_from_json(text: str) -> Strategy:
     """Struktura zapisana przez generator strategii; ValueError, gdy plik jest uszkodzony."""
-    data = json.loads(text)
+    return _strategy_from_data(json.loads(text))
+
+
+def _strategy_from_data(data) -> Strategy:
     try:
         phases = tuple(Phase(str(item["name"]), date.fromisoformat(item["start"]), date.fromisoformat(item["end"]),
                              _pair(item.get("km")), _pair(item.get("long_km"))) for item in data["phases"])
@@ -145,24 +165,57 @@ def strategy_from_json(text: str) -> Strategy:
         raise ValueError("Uszkodzony plik struktury strategii") from error
 
 
-def load_strategy(path=None) -> Strategy | None:
-    """Strategia z pliku albo None, gdy pliku nie ma lub nie zawiera faz.
+def _markdown_hash(text: str) -> str:
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return sha256(normalized.encode("utf-8")).hexdigest()
 
-    Strategia z generatora ma obok strukturę w JSON — czytamy ją, o ile tekst nie był potem edytowany ręcznie
-    (wtedy tekst jest nowszy i wygrywa tolerancyjny odczyt Markdownu).
-    """
+
+def load_strategy_document(path=None) -> StrategyDocument:
+    """Odczytaj tekst i fazy z jednej wersji strategii."""
     path = path or STRATEGY_PATH
     try:
-        text = path.read_text(encoding="utf-8")
+        with path.open(encoding="utf-8") as handle:
+            text = handle.read()
+            markdown_mtime = os.fstat(handle.fileno()).st_mtime_ns
     except (OSError, UnicodeError):
-        return None
+        return StrategyDocument("", None)
     sidecar = structured_path(path)
     try:
-        if sidecar.stat().st_mtime >= path.stat().st_mtime:
-            strategy = strategy_from_json(sidecar.read_text(encoding="utf-8"))
+        with sidecar.open(encoding="utf-8") as handle:
+            data = json.load(handle)
+            sidecar_mtime = os.fstat(handle.fileno()).st_mtime_ns
+        saved_hash = data.get("markdown_sha256")
+        if (saved_hash == _markdown_hash(text) if saved_hash is not None else sidecar_mtime >= markdown_mtime):
+            strategy = _strategy_from_data(data)
             if strategy.phases:
-                return strategy
-    except (OSError, UnicodeError, ValueError):
+                return StrategyDocument(text, strategy)
+    except (AttributeError, OSError, UnicodeError, ValueError):
         pass  # brak albo uszkodzona struktura: odczyt z tekstu
     strategy = parse_strategy(text)
-    return strategy if strategy.phases else None
+    return StrategyDocument(text, strategy if strategy.phases else None)
+
+
+def load_strategy(path=None) -> Strategy | None:
+    return load_strategy_document(path).strategy
+
+
+def save_strategy(text: str, *, path: Path | None = None, now: datetime | None = None,
+                  structured: Strategy | None = None) -> Path:
+    """Zapisz nową strategię. Poprzedni aktywny Markdown zostaje na miejscu do podmiany."""
+    path = path or STRATEGY_PATH
+    with _SAVE_LOCK:
+        if path.exists():
+            stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
+            backup = path.with_name(f"{path.stem}-poprzednia-{stamp}.md")
+            index = 1
+            while backup.exists():
+                index += 1
+                backup = path.with_name(f"{path.stem}-poprzednia-{stamp}-{index}.md")
+            write_atomic(backup, path.read_text(encoding="utf-8"))
+        sidecar = structured_path(path)
+        if structured is None:
+            sidecar.unlink(missing_ok=True)
+        else:
+            write_atomic(sidecar, strategy_to_json(structured, markdown_hash=_markdown_hash(text)))
+        write_atomic(path, text)
+    return path
