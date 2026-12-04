@@ -482,3 +482,28 @@ def test_rest_day_with_strength_exercises_keeps_its_custom_name():
                                 description="2 × 12 mostków biodrowych, 3 × 10 wspięć na palce.")])
     wednesday = plan["workouts"][2]
     assert wednesday["type"] == "rest" and wednesday["name"] == "Siła 15 min"
+
+
+def test_week_dates_come_from_the_app_not_from_the_model():
+    response = WeekPlanResponse(start_date="2025-10-27", end_date="2025-11-09", focus="Baza", summary="Tydzień.",
+                                workouts=[])
+    plan = plan_service.normalize_plan(response, context=_context())
+    assert (plan["start_date"], plan["end_date"]) == ("2026-10-26", "2026-11-01")
+
+
+def test_plan_keeps_the_limits_it_was_checked_with():
+    plan = _normalize([], context={**_context(), "runner": {"level": "poczatkujacy", "week_cap_min": 150}})
+    assert (plan["quality_limit"], plan["week_cap_min"]) == (0, 150)
+
+
+def test_week_rule_problem_names_each_broken_safeguard():
+    def run(date, kind, minutes):
+        return {"date": date, "type": kind, "duration_min": minutes}
+
+    good = [run("2026-10-26", "intervals", 45), run("2026-10-28", "easy", 40), run("2026-10-31", "long", 80)]
+    assert plan_service.week_rule_problem(good, week_cap_min=200) is None
+    assert "dzień po dniu" in plan_service.week_rule_problem(
+        [run("2026-10-26", "intervals", 45), run("2026-10-27", "long", 60), run("2026-10-29", "easy", 40)])
+    assert "Długi bieg może trwać najwyżej 85 min" in plan_service.week_rule_problem(
+        [*good[:2], run("2026-10-31", "long", 100)])
+    assert "limit 150 min" in plan_service.week_rule_problem(good, week_cap_min=150)

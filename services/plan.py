@@ -245,13 +245,16 @@ def _limit_training_days(workouts, runner) -> None:
 _HARD_KINDS = QUALITY_KINDS + ("long",)
 
 
-def _space_hard_days(workouts, hard_day_before=None) -> None:
-    """Dwa mocne dni z rzędu (akcent albo długi bieg): drugi z nich staje się spokojnym biegiem.
+def _make_easy(workout, note) -> None:
+    """Mocny trening staje się spokojnym biegiem w Z2, bez odcinków."""
+    workout.update(type="easy", pace_target=None, hr_zone="Z2")
+    for key in ("repetitions", "work_seconds", "work_meters", "rest_seconds"):
+        workout.pop(key, None)
+    workout["notes"] = _append_note(workout.get("notes"), note)
 
-    Po akcencie i po długim biegu organizm potrzebuje dnia na regenerację — prompt to zaleca,
-    a ta funkcja pilnuje, gdy model się nie posłucha. ``hard_day_before``: data mocnego dnia tuż przed
-    planowanym tygodniem (np. niedzielny długi bieg), żeby poniedziałek nie był akcentem.
-    """
+
+def _second_hard_day(workouts, hard_day_before=None):
+    """Pierwszy mocny dzień (akcent albo długi bieg), który stoi tuż po innym mocnym dniu, albo None."""
     previous_hard = hard_day_before
     for workout in workouts:
         try:
@@ -261,15 +264,41 @@ def _space_hard_days(workouts, hard_day_before=None) -> None:
         if workout["type"] not in _HARD_KINDS:
             continue
         if previous_hard is not None and (day - previous_hard).days == 1:
-            workout["type"] = "easy"
-            workout["pace_target"] = None
-            workout["hr_zone"] = "Z2"
-            for key in ("repetitions", "work_seconds", "work_meters", "rest_seconds"):
-                workout.pop(key, None)
-            workout["notes"] = _append_note(workout["notes"], (
-                "Zmieniono na spokojny bieg: dzień po akcencie albo długim biegu organizm potrzebuje regeneracji."))
-            continue
+            return workout
         previous_hard = day
+    return None
+
+
+def _space_hard_days(workouts, hard_day_before=None) -> None:
+    """Dwa mocne dni z rzędu (akcent albo długi bieg): drugi z nich staje się spokojnym biegiem.
+
+    Po akcencie i po długim biegu organizm potrzebuje dnia na regenerację — prompt to zaleca,
+    a ta funkcja pilnuje, gdy model się nie posłucha. ``hard_day_before``: data mocnego dnia tuż przed
+    planowanym tygodniem (np. niedzielny długi bieg), żeby poniedziałek nie był akcentem.
+    """
+    while (workout := _second_hard_day(workouts, hard_day_before)) is not None:
+        _make_easy(workout, "Zmieniono na spokojny bieg: dzień po akcencie albo długim biegu "
+                            "organizm potrzebuje regeneracji.")
+
+
+def _week_minutes(workouts) -> int:
+    return sum(w.get("duration_min") or 0 for w in workouts if w["type"] != "rest")
+
+
+def week_rule_problem(workouts, *, week_cap_min=None) -> str | None:
+    """Czy tydzień łamie bezpieczniki planu: komunikat dla biegacza albo None.
+
+    Te same reguły, które ``normalize_plan`` naprawia w planie od AI; ręczna zmiana treningu ich nie łamie.
+    """
+    if _second_hard_day(workouts) is not None:
+        return ("Dwa mocne treningi (akcent albo długi bieg) stanęłyby dzień po dniu. "
+                "Między nimi potrzebny jest dzień spokojniejszy.")
+    share = _long_run_over_share(workouts)
+    if share:
+        return f"Długi bieg może trwać najwyżej {share[1]} min: nie dłużej niż pozostałe biegi tygodnia razem."
+    if week_cap_min and _week_minutes(workouts) > week_cap_min:
+        return f"Tydzień przekroczyłby limit {week_cap_min} min biegania ustalony przy układaniu planu."
+    return None
 
 
 _DAY_REFERENCE = re.compile(r"\b([Dd])zień (przed|po) (długim biegiem|długim biegu|akcentem|akcencie|startem|starcie)")
@@ -299,21 +328,28 @@ def _fix_day_references(workouts) -> None:
                 workout[key] = _DAY_REFERENCE.sub(check, workout[key])
 
 
-def _limit_long_run_share(workouts) -> None:
-    """Długi bieg nie dłuższy niż wszystkie pozostałe biegi tygodnia razem (najwyżej połowa tygodnia).
+def _long_run_over_share(workouts):
+    """(długi bieg, limit), gdy długi bieg jest dłuższy niż pozostałe biegi tygodnia razem; inaczej None.
 
     Przy 3–4 biegach w tygodniu długi bieg naturalnie zbiera 35–45% czasu; ponad połowę uznaje się za za dużo.
     Przy dwóch biegach reguła nie działa (wtedy byłyby równe), więc obowiązuje od trzech biegów.
     """
-    runs = [w for w in workouts if w["type"] != "rest" and w["duration_min"]]
+    runs = [w for w in workouts if w["type"] != "rest" and w.get("duration_min")]
     long_runs = [w for w in runs if w["type"] == "long"]
     if len(runs) < 3 or not long_runs:
-        return
+        return None
     long_run = long_runs[0]
     others = [w["duration_min"] for w in runs if w is not long_run]
     limit = max(sum(others), max(others))
-    if long_run["duration_min"] <= limit:
+    return (long_run, limit) if long_run["duration_min"] > limit else None
+
+
+def _limit_long_run_share(workouts) -> None:
+    """Długi bieg nie dłuższy niż wszystkie pozostałe biegi tygodnia razem (najwyżej połowa tygodnia)."""
+    share = _long_run_over_share(workouts)
+    if not share:
         return
+    long_run, limit = share
     before = long_run["duration_min"]
     if long_run["distance_km"]:
         long_run["distance_km"] = round(long_run["distance_km"] * limit / before, 1)
@@ -348,7 +384,7 @@ def _limit_week_minutes(workouts, runner) -> None:
         if after >= before:
             continue
         _shorten(workout, after, cap)
-    total = lambda: sum(w["duration_min"] or 0 for w in workouts if w["type"] != "rest")  # noqa: E731
+    total = lambda: _week_minutes(workouts)  # noqa: E731
     # Najpierw krócej: akcenty (do 30 min) i długi bieg (do najdłuższego biegu łatwego) — liczba biegów zostaje,
     # jak obiecuje taper. Dopiero gdy to nie wystarczy, najkrótsze biegi spokojne stają się odpoczynkiem.
     for workout in [w for w in workouts if w["type"] in QUALITY_KINDS]:
@@ -607,23 +643,13 @@ def normalize_plan(response, *, context) -> dict:
         recovery_days = {str(_date.fromisoformat(race_date) + timedelta(days=n)) for n in (1, 2)}
         for workout in workouts:
             if workout["type"] in QUALITY_KINDS and workout.get("date") in recovery_days:
-                workout["type"] = "easy"
-                workout["pace_target"] = None
-                workout["hr_zone"] = "Z2"
-                for key in ("repetitions", "work_seconds", "work_meters", "rest_seconds"):
-                    workout.pop(key, None)
-                workout["notes"] = _append_note(workout["notes"], "Zmieniono na spokojny bieg: 1–2 dni po starcie "
-                                                                  "tylko spokojnie, akcent najwcześniej trzeciego dnia.")
+                _make_easy(workout, "Zmieniono na spokojny bieg: 1–2 dni po starcie "
+                                    "tylko spokojnie, akcent najwcześniej trzeciego dnia.")
     # Początkujący (także po powrocie z przerwy): bez mocnych akcentów; przebieżki w opisie biegu łatwego są w porządku.
     beginner = runner.get("level") == "poczatkujacy"
     quality = [index for index, workout in enumerate(workouts) if workout["type"] in QUALITY_KINDS]
     for index in quality[max_quality:]:
-        workouts[index]["type"] = "easy"
-        workouts[index]["pace_target"] = None
-        workouts[index]["hr_zone"] = "Z2"
-        for key in ("repetitions", "work_seconds", "work_meters", "rest_seconds"):
-            workouts[index].pop(key, None)
-        workouts[index]["notes"] = _append_note(workouts[index]["notes"], (
+        _make_easy(workouts[index], (
             "Zmieniono na spokojny bieg: na tym etapie bez mocnych akcentów (przebieżki są w porządku)." if beginner
             else f"Zmieniono na bieg łatwy ({_quality_limit_text(max_quality)})."))
 
@@ -692,8 +718,9 @@ def normalize_plan(response, *, context) -> dict:
     _limit_long_run_share(workouts)
     _fix_day_references(workouts)
 
-    start_date = _field(response, "start_date") or context.get("week_start")
-    end_date = _field(response, "end_date") or context.get("week_end")
+    # Tydzień liczy aplikacja: data od modelu (np. pomylony rok) zapisałaby plan pod złą ścieżką.
+    start_date = context.get("week_start") or _field(response, "start_date")
+    end_date = context.get("week_end") or _field(response, "end_date")
 
     return {
         "start_date": start_date,
@@ -704,6 +731,9 @@ def normalize_plan(response, *, context) -> dict:
         "week_decision": runner.get("decision"),
         "week_decision_reason": _decision_reason(runner) if runner.get("decision") else None,
         "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        # Limity, którymi plan był sprawdzany: widok i ręczna edycja korzystają z tych samych liczb.
+        "quality_limit": max_quality,
+        "week_cap_min": runner.get("week_cap_min"),
         "workouts": workouts,
     }
 

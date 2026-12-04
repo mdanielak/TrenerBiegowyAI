@@ -144,3 +144,27 @@ def test_moving_continuous_session_preserves_the_main_part_on_the_watch(plans_di
     sunday = _day("2026-10-04")
     assert sunday["duration_min"] == 35
     assert [step["minutes"] for step in workout_steps(spec_from_plan(sunday))] == [5, 25, 5]
+
+
+def test_move_next_to_a_hard_day_is_refused_before_touching_the_watch(plans_dir):
+    plan = _future_plan()
+    plan["workouts"][3].update(type="intervals", name="Odcinki 5 × 3 min", duration_min=45, hr_zone="Z4",
+                               repetitions=5, work_seconds=180, rest_seconds=120)  # czwartek
+    plan_service.save_plan(plan)
+    deleted = []
+    with pytest.raises(ValueError, match="dzień po dniu"):
+        edit_plan_workout(week_start=WEEK, day="2026-10-03", action="move", target="2026-10-02", today=TODAY,
+                          workout_deleter=lambda workout_id, **kwargs: deleted.append(workout_id))
+    assert deleted == [] and _day("2026-10-03")["type"] == "long" and _day("2026-10-02")["garmin_workout_id"] == 77
+
+
+def test_resize_respects_the_week_cap_and_the_long_run_ceiling(plans_dir):
+    plan = {**_future_plan(), "week_cap_min": 240}  # tydzień ma 235 min
+    plan_service.save_plan(plan)
+    with pytest.raises(ValueError, match="limit 240 min"):
+        edit_plan_workout(week_start=WEEK, day="2026-10-02", action="resize", minutes_new=80, today=TODAY,
+                          workout_deleter=lambda *a, **k: None)
+    with pytest.raises(ValueError, match="do 180 minut"):
+        edit_plan_workout(week_start=WEEK, day="2026-10-03", action="resize", minutes_new=200, today=TODAY)
+    edit_plan_workout(week_start=WEEK, day="2026-10-03", action="resize", minutes_new=60, today=TODAY)
+    assert _day("2026-10-03")["duration_min"] == 60

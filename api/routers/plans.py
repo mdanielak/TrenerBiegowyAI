@@ -50,8 +50,10 @@ WEEK_COOKIE_MAX_AGE = 3 * 24 * 3600  # po kilku dniach plan sam wraca do bieżą
 _EMPTY_BANNER = {"message": None, "details_url": None, "refresh": False, "disabled": False}
 
 
-def _max_quality_sessions() -> int:
-    """Ten sam limit, który dostaje model i egzekwuje normalize_plan."""
+def _max_quality_sessions(plan_data=None) -> int:
+    """Limit, który egzekwował normalize_plan (zapisany w planie); starsze plany: ustawienie z kreatora."""
+    if isinstance((plan_data or {}).get("quality_limit"), int):
+        return plan_data["quality_limit"]
     try:
         return int(preferences.load_preferences().get("max_quality_sessions_per_week", 1) or 0)
     except (OSError, ValueError, TypeError):
@@ -124,7 +126,7 @@ def plan_page_context(*, today, csrf_token="", plan_data=None, availability=None
         "variants": variants or [],
         "week_stage": _week_stage(plan_data),
         "week_note_limit": WEEK_NOTE_LIMIT,
-        "max_quality_sessions": _max_quality_sessions(),
+        "max_quality_sessions": _max_quality_sessions(plan_data),
     }
 
 

@@ -509,7 +509,6 @@ def remove_plan_workout(*, week_start, day, from_garmin=False, workout_deleter=N
 
 EDIT_ACTIONS = ("move", "resize", "easier")
 _SHORTEST_RUN_MIN = 20
-_LONGEST_RUN_MIN = 240
 
 
 def _fit_day_window(workout, availability) -> None:
@@ -537,6 +536,7 @@ def edit_plan_workout(*, week_start, day, action, target=None, minutes_new=None,
     więc błąd Garmina zostawia plan zgodny z zegarkiem.
     """
     from services import plan as plan_service
+    from services.week_decision import LONG_RUN_MAX_MIN
     from trainer.preferences import get_active_pause, get_weekly_availability
 
     if action not in EDIT_ACTIONS:
@@ -572,20 +572,16 @@ def edit_plan_workout(*, week_start, day, action, target=None, minutes_new=None,
             new_minutes = int(str(minutes_new).strip())
         except (TypeError, ValueError):
             raise UserMessageError("Wpisz długość treningu w minutach, np. 40.") from None
-        if not _SHORTEST_RUN_MIN <= new_minutes <= _LONGEST_RUN_MIN:
-            raise UserMessageError(f"Długość treningu to od {_SHORTEST_RUN_MIN} do {_LONGEST_RUN_MIN} minut.")
+        if not _SHORTEST_RUN_MIN <= new_minutes <= LONG_RUN_MAX_MIN:
+            raise UserMessageError(f"Długość treningu to od {_SHORTEST_RUN_MIN} do {LONG_RUN_MAX_MIN} minut.")
         if new_minutes == minutes:
             raise UserMessageError(f"Ten trening już trwa {minutes} min.")
     elif kind in ("easy", "recovery"):
         raise UserMessageError("To już jest spokojny bieg.")
 
-    # Najpierw zegarek: dopiero gdy stare treningi z niego znikną, plan się zmienia.
-    for item in affected:
-        if item.get("garmin_workout_id"):
-            if workout_deleter is None:
-                workout_deleter = _garmin_session()[1]
-            workout_deleter(item["garmin_workout_id"], reason="zmieniony w planie")
-        item["garmin_upload"], item["garmin_workout_id"] = False, None
+    watch_ids = [item["garmin_workout_id"] for item in affected if item.get("garmin_workout_id")]
+    # shortcut: mocny dzień z końca poprzedniego tygodnia nie jest sprawdzany; dodać, gdy edycja poniedziałku zacznie to psuć.
+    problem_before = plan_service.week_rule_problem(workouts, week_cap_min=plan.get("week_cap_min"))
 
     if action == "move":
         other = workouts[other_index]
@@ -612,15 +608,27 @@ def edit_plan_workout(*, week_start, day, action, target=None, minutes_new=None,
             floors = None
         minutes = minutes or 30
         before = workout.get("name") or "mocny trening"
-        for key in ("repetitions", "work_seconds", "work_meters", "rest_seconds"):
-            workout.pop(key, None)
+        plan_service._make_easy(workout, f"Zamieniono na spokojny bieg na Twoją prośbę (było: {before}).")
         workout.update(
-            type="easy", name=f"Bieg łatwy {minutes} min", duration_min=minutes, distance_km=None, pace_target=None,
-            hr_zone="Z2", hr_target=plan_service.hr_band(2, floors),
+            name=f"Bieg łatwy {minutes} min", duration_min=minutes, distance_km=None,
+            hr_target=plan_service.hr_band(2, floors),
             description="Spokojny bieg w tempie rozmowy, bez przyspieszeń.",
-            notes=plan_service._append_note(workout.get("notes"), f"Zamieniono na spokojny bieg na Twoją prośbę (było: {before})."),
         )
         changed = workout
+
+    # Te same bezpieczniki co przy planie od AI; sprawdzane przed zegarkiem, więc odmowa niczego nie zdejmuje.
+    problem = plan_service.week_rule_problem(workouts, week_cap_min=plan.get("week_cap_min"))
+    if problem and problem != problem_before:
+        raise UserMessageError(problem)
+
+    # Najpierw zegarek: dopiero gdy stare treningi z niego znikną, plan się zmienia.
+    for workout_id in watch_ids:
+        if workout_deleter is None:
+            workout_deleter = _garmin_session()[1]
+        workout_deleter(workout_id, reason="zmieniony w planie")
+    for item in (workouts[index], workouts[other_index] if other_index is not None else None):
+        if item is not None:
+            item["garmin_upload"], item["garmin_workout_id"] = False, None
     plan_service.save_plan(plan)
     return changed
 
