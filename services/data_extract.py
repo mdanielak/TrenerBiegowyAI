@@ -17,6 +17,7 @@ import sqlite3
 import sys
 
 from trainer.core import pace_str, parse_timedelta, check_hrv_alert
+from services.other_activities import sport_label
 
 logger = logging.getLogger(__name__)
 from trainer.config import (
@@ -253,19 +254,21 @@ def extract():
                        avg_speed, ascent, training_effect, anaerobic_training_effect,
                        sport, sub_sport
                 FROM activities
-                WHERE distance > 0 AND start_time >= datetime(
-                    (SELECT MAX(start_time) FROM activities WHERE distance > 0), ?)
+                WHERE (distance > 0 OR sport <> 'running') AND start_time >= datetime(
+                    (SELECT MAX(start_time) FROM activities WHERE distance > 0 OR sport <> 'running'), ?)
                 ORDER BY start_time DESC LIMIT ?
             """, (f"-{ACTIVITY_WINDOW_DAYS} days", MAX_SNAPSHOT_ROWS))
             for r in c.fetchall():
                 t = parse_timedelta(r[4])
-                pace = (t / 60) / r[3] if r[3] > 0 else 0
+                distance = r[3] or 0  # siła, kardio i joga nie mają dystansu
+                pace = (t / 60) / distance if distance > 0 else 0
+                activity_type = f"{r[11] or ''}/{r[12] or ''}"
                 data["activities"].append({
                     "activity_id": r[0],
                     "date": str(r[1])[:16] if r[1] else "",
-                    "name": r[2] or "",
-                    "type": f"{r[11] or ''}/{r[12] or ''}",
-                    "distance_km": round(r[3], 2),
+                    "name": r[2] or sport_label(activity_type) or "",
+                    "type": activity_type,
+                    "distance_km": round(distance, 2),
                     "duration_min": round(t / 60, 1),
                     "pace": pace_str(pace),
                     "avg_hr": r[5],

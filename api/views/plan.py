@@ -2,10 +2,11 @@
 """Widok planu tygodniowego: dni, sumy, wykres obciążenia i trening z planu na dziś."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date as _date, datetime, timezone
 from typing import Optional
 
 from api.views.common import _MONTHS_GENITIVE, _WEEKDAYS, _WEEKDAYS_SHORT, _readiness_pill
+from services.other_activities import other_activities
 from services.workout_steps import spec_from_plan, workout_steps
 
 _PLAN_KIND_LABELS = {
@@ -49,7 +50,8 @@ def _plan_day_index(day_key) -> int:
         return 0
 
 
-def _plan_view(plan, *, today, availability=None, readiness_by_date=None, previous_week=None) -> dict:
+def _plan_view(plan, *, today, availability=None, readiness_by_date=None, previous_week=None,
+               activities=None) -> dict:
     """Zbuduj widok planu tygodnia: dni, sumy i etykiety rodzajów treningu."""
     if not plan:
         return {}
@@ -113,6 +115,8 @@ def _plan_view(plan, *, today, availability=None, readiness_by_date=None, previo
             "is_today": day_text == today_text,
             "is_past": past,
             "readiness": readiness,
+            "other_activities": (other_activities(activities, _date.fromisoformat(day_text),
+                                                  _date.fromisoformat(day_text)) if day_text else []),
             "garmin_upload": uploaded,
             "garmin_workout_id": workout.get("garmin_workout_id"),
             "available": bool(slot.get("available")),

@@ -511,7 +511,7 @@
                 <span class="item-title">{{ activity.name or 'Aktywność' }}</span>
                 <span class="item-meta">
                   <span>{{ activity.date[11:16] }}</span>
-                  <span>{% if activity.distance_km is not none %}{{ activity.distance_km|num }} km{% else %}—{% endif %}</span>
+                  {% if activity.distance_km %}<span>{{ activity.distance_km|num }} km</span>{% endif %}
                   <span>{% if activity.duration_min is not none %}{{ activity.duration_min|num }} min{% else %}—{% endif %}</span>
                 </span>
               </span>

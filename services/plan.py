@@ -11,6 +11,7 @@ import re
 from datetime import date as _date, datetime, timedelta, timezone
 
 from services import plan_files, workout_structure
+from services.other_activities import recent_other_activities
 from services.readiness import readiness_for_day
 from services.training_specs import is_race_workout
 from services.workout_structure import (
@@ -110,6 +111,8 @@ def _hard_day_before(previous_plan, activities, monday) -> str | None:
         if isinstance(workout, dict) and workout.get("date") == day_before and workout.get("type") in _HARD_KINDS:
             return day_before
     from services.readiness import longest_before, yesterday_load
+    # Siła, kardio i joga (bez dystansu) są na razie tylko informacją dla trenera, nie twardą zasadą.
+    activities = [a for a in activities or [] if isinstance(a, dict) and a.get("distance_km") != 0]
     # Bez zapisanego planu (np. pierwszy plan w aplikacji) decyduje zegarek: mocny trening (progi oceny gotowości)
     # albo bieg co najmniej w 3/4 tak długi jak najdłuższy z ostatnich tygodni — to był długi bieg.
     if yesterday_load(activities, monday.isoformat()) == "hard":
@@ -194,6 +197,7 @@ def build_plan_context(*, snapshot_data, profile, preferences, today=None, week_
         # Cel z tego samego profilu, z którego liczony jest profil biegacza (a nie drugi odczyt z dysku).
         "goal": _goal_from_profile(profile or _load_runner_profile()),
         "recent_activities": training.get("recent_activities") or [],
+        "other_activities": recent_other_activities(data.get("activities"), current.date()),
         "weekly_load": training.get("weekly_load") or {},
         "previous_weekly_load": previous_week,
         "readiness_history": history,

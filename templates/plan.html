@@ -306,6 +306,9 @@
             {% elif run and plan_day.is_past and not plan_day.is_rest %}
               <span class="day-run missing">Brak biegu z zegarka</span>
             {% endif %}
+            {% for other in plan_day.other_activities %}
+              <span class="day-run">{{ ico.check(14) }}<span><span class="day-run-label">{{ other.label }} z zegarka</span> {% if other.duration_min is not none %}{{ other.duration_min|num }} min{% endif %}{% if other.distance_km %}, {{ other.distance_km|num }} km{% endif %}</span></span>
+            {% endfor %}
 
             <div class="day-block">
               {% if plan_day.icon %}

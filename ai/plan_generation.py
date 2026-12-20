@@ -150,7 +150,10 @@ _PLAN_RULES = """ZASADY UKŁADANIA TYGODNIA
    wskazówką na zawody (spokojny początek, picie). Aplikacja nie liczy startu do limitów. Dzień przed startem
    odpoczynek albo 15–20 minut truchtu z 3–4 luźnymi przebieżkami, dwa dni przed — krótki spokojny bieg.
 18. Dzień wolny z ćwiczeniami siłowymi to kind="rest" z ćwiczeniami w `description` — opis zostaje także
-   w dni, w których biegacz nie ma czasu na bieganie."""
+   w dni, w których biegacz nie ma czasu na bieganie.
+19. Sekcja INNE TRENINGI to wysiłek poza bieganiem (kardio, siła, rower). Uwzględnij go w zmęczeniu
+   i w rozkładzie tygodnia: po mocnym takim treningu zaplanuj dzień spokojny albo wolny. Nie wliczaj go do
+   kilometrów ani minut biegu. Jeśli biegacz regularnie robi siłę, nie dokładaj kolejnych sesji siłowych."""
 
 _PLAN_SCHEMA = """SCHEMAT ODPOWIEDZI
 Zwróć obiekt JSON o dokładnie takich kluczach:
@@ -266,6 +269,20 @@ def _readiness_rows(readiness_history) -> list[str]:
     return rows
 
 
+def _other_rows(other_activities) -> list[str]:
+    rows = []
+    for activity in other_activities or []:
+        row = f"- {activity['date']}: {activity['label']}, {_minutes(activity.get('duration_min'))}"
+        if activity.get("distance_km"):
+            row += f", {_value(activity['distance_km'])} km"
+        if activity.get("avg_hr"):
+            row += f", HR śr. {_value(activity['avg_hr'])} bpm"
+        if activity.get("te"):
+            row += f", efekt treningowy {_value(activity['te'])} z 5"
+        rows.append(row)
+    return rows
+
+
 _TREND_LABELS = {"readiness": ("gotowość", "/10"), "rhr": ("tętno spoczynkowe", " bpm"),
                  "hrv": ("HRV ostatniej nocy", " ms"), "sleep": ("ocena snu", "/100")}
 _DIRECTIONS = {"up": "wyżej", "down": "niżej", "flat": "bez zmian"}
@@ -346,6 +363,10 @@ def build_plan_message(context: dict) -> str:
     lines.extend(recent_rows or ["- brak"])
     if duration_limits:
         lines.append(f"- najdłuższy z nich: {duration_limits.longest} min")
+    lines.append("")
+
+    lines.append("INNE TRENINGI (ostatnie 14 dni)")
+    lines.extend(_other_rows(context.get("other_activities")) or ["- brak"])
     lines.append("")
 
     lines.append("OBCIĄŻENIE")

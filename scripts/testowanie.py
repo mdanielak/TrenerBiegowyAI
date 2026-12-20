@@ -376,6 +376,12 @@ def _write_snapshot():
                                "pace": f"{int(pace)}:{round(pace % 1 * 60):02d}", "avg_hr": avg_hr,
                                "max_hr": avg_hr + 18, "avg_speed_kmh": round(km / minutes * 60, 1),
                                "ascent_m": 40.0, "te": 3.1, "ate": 0.8})
+        # Poniedziałkowe kardio, bez dystansu: inne treningi w planie.
+        if day.weekday() == 0 and back:
+            activities.append({"activity_id": 8000 + back, "date": f"{_iso(day)} 07:00", "name": "Kardio",
+                               "type": "fitness_equipment/cardio_training", "distance_km": 0, "duration_min": 40.0,
+                               "pace": "-", "avg_hr": 128, "max_hr": 150, "avg_speed_kmh": 0,
+                               "ascent_m": 0, "te": 2.4, "ate": 0.3})
     snapshot = {"timestamp": (datetime.now(timezone.utc) - timedelta(minutes=40)).isoformat(),
                 "activities": activities, "daily_health": health, "sleep": sleep, "hrv": hrv, "weight": weight,
                 "window": {"activity_days": 70, "health_days": 70}}

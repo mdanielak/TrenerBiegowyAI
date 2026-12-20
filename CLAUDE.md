@@ -42,6 +42,7 @@ Jedna osoba na komputer; serwer nasłuchuje tylko na 127.0.0.1.
   (profil biegacza: poziom, dane do promptu), `week_decision.py` (decyzja tygodnia, limity, taper), `actions.py` (zadania w tle: synchronizacja, plan, wysyłka, usuwanie),
   `jobs.py` (stan zadań w `local/jobs`), `wizard.py` (kreator celu), `strategy.py` (opcjonalna strategia z `training-plans/long-term/strategia.md`),
   `strategy_builder.py` (fazy przygotowań liczone z celu i ostatnich biegów), `week_summary.py` (plan a wykonanie tygodnia),
+  `other_activities.py` (treningi z zegarka inne niż bieg: strona planu i lista dla trenera),
   `update_check.py` (sprawdzenie, czy jest nowsze wydanie na GitHubie).
 - `ai/` — wywołania AI: `plan_generation.py` (plan tygodnia, schemat JSON i twarde reguły), `recommendation.py`
   (rekomendacja dnia), `workout_review.py` (komentarz do treningu), `context.py` (dane do promptu).

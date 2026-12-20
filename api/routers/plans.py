@@ -91,6 +91,7 @@ def plan_page_context(*, today, csrf_token="", plan_data=None, availability=None
         availability=availability,
         readiness_by_date=readiness_by_date,
         previous_week=previous_week,
+        activities=activities,
     )
     pause_conflicts = [day for day in plan.get("days", []) if day.get("date")
                        and not day["is_rest"] and day["date"] >= today.date().isoformat()
